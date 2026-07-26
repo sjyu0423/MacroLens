@@ -71,6 +71,88 @@ function mapRowToLoggedItem(row: DailyLogRow): LoggedItem {
   }
 }
 
+const TARGETS_STORAGE_KEY = 'macrolens-macro-targets'
+
+const DEFAULT_TARGETS = {
+  targetCalories: 2500,
+  targetProtein: 200,
+  targetCarbs: 250,
+  targetFat: 70,
+}
+
+type MacroTargets = typeof DEFAULT_TARGETS
+
+function loadTargets(): MacroTargets {
+  try {
+    const raw = localStorage.getItem(TARGETS_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_TARGETS }
+    const parsed = JSON.parse(raw) as Partial<MacroTargets>
+    return {
+      targetCalories: Number(parsed.targetCalories) || DEFAULT_TARGETS.targetCalories,
+      targetProtein: Number(parsed.targetProtein) || DEFAULT_TARGETS.targetProtein,
+      targetCarbs: Number(parsed.targetCarbs) || DEFAULT_TARGETS.targetCarbs,
+      targetFat: Number(parsed.targetFat) || DEFAULT_TARGETS.targetFat,
+    }
+  } catch {
+    return { ...DEFAULT_TARGETS }
+  }
+}
+
+function MacroProgressRow({
+  label,
+  actual,
+  target,
+  unit,
+  barClass,
+  labelClass,
+}: {
+  label: string
+  actual: number
+  target: number
+  unit: string
+  barClass: string
+  labelClass: string
+}) {
+  const safeTarget = target > 0 ? target : 1
+  const pct = (actual / safeTarget) * 100
+  const barWidth = Math.min(pct, 100)
+  const overBudget = actual > target
+  const remaining = target - actual
+
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 mb-1">
+        <p className={`text-xs ${labelClass}`}>{label}</p>
+        <p className="text-xs text-zinc-400 tabular-nums">
+          <span className={overBudget ? 'text-red-400' : 'text-white'}>
+            {actual.toFixed(0)}
+            {unit}
+          </span>
+          {' / '}
+          {target}
+          {unit}
+          <span className={overBudget ? 'text-red-400' : 'text-zinc-500'}>
+            {' '}
+            (
+            {overBudget
+              ? `${Math.abs(remaining).toFixed(0)}${unit} over`
+              : `${remaining.toFixed(0)}${unit} remaining`}
+            )
+          </span>
+        </p>
+      </div>
+      <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all ${
+            overBudget ? 'bg-red-500' : barClass
+          }`}
+          style={{ width: `${barWidth}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -90,6 +172,12 @@ function App() {
   const [parsedWeight, setParsedWeight] = useState(100)
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
   const [isSyncingLog, setIsSyncingLog] = useState(false)
+  const [targetCalories, setTargetCalories] = useState(DEFAULT_TARGETS.targetCalories)
+  const [targetProtein, setTargetProtein] = useState(DEFAULT_TARGETS.targetProtein)
+  const [targetCarbs, setTargetCarbs] = useState(DEFAULT_TARGETS.targetCarbs)
+  const [targetFat, setTargetFat] = useState(DEFAULT_TARGETS.targetFat)
+  const [showEditTargets, setShowEditTargets] = useState(false)
+  const [targetsHydrated, setTargetsHydrated] = useState(false)
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -102,6 +190,34 @@ function App() {
     }),
     { calories: 0, protein: 0, carbs: 0, fat: 0 },
   )
+
+  useEffect(() => {
+    const saved = loadTargets()
+    setTargetCalories(saved.targetCalories)
+    setTargetProtein(saved.targetProtein)
+    setTargetCarbs(saved.targetCarbs)
+    setTargetFat(saved.targetFat)
+    setTargetsHydrated(true)
+  }, [])
+
+  useEffect(() => {
+    if (!targetsHydrated) return
+    localStorage.setItem(
+      TARGETS_STORAGE_KEY,
+      JSON.stringify({
+        targetCalories,
+        targetProtein,
+        targetCarbs,
+        targetFat,
+      }),
+    )
+  }, [
+    targetCalories,
+    targetProtein,
+    targetCarbs,
+    targetFat,
+    targetsHydrated,
+  ])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -563,50 +679,120 @@ function App() {
 
       <section className="sticky top-0 z-10 bg-black pt-1 pb-2 mb-6">
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-medium tracking-wide text-zinc-300">
               Daily Plate{isSyncingLog ? ' · syncing…' : ''}
             </h2>
-            <button
-              type="button"
-              onClick={() => void clearDay()}
-              disabled={dailyLog.length === 0 || isSyncingLog}
-              className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              Clear Day
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowEditTargets((open) => !open)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                {showEditTargets ? 'Done' : 'Edit Targets'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void clearDay()}
+                disabled={dailyLog.length === 0 || isSyncingLog}
+                className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Clear Day
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-2 text-sm">
-            <div>
-              <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
-              <p className="text-white font-medium tabular-nums">
-                {dailyTotals.calories.toFixed(1)}
-              </p>
+          {showEditTargets && (
+            <div className="mb-4 grid grid-cols-2 gap-3 border border-zinc-800 rounded-lg p-3 bg-zinc-950">
+              <label className="text-xs text-zinc-500">
+                Calories
+                <input
+                  type="number"
+                  min={1}
+                  value={targetCalories}
+                  onChange={(e) =>
+                    setTargetCalories(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                />
+              </label>
+              <label className="text-xs text-blue-400">
+                Protein (g)
+                <input
+                  type="number"
+                  min={1}
+                  value={targetProtein}
+                  onChange={(e) =>
+                    setTargetProtein(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                />
+              </label>
+              <label className="text-xs text-green-400">
+                Carbs (g)
+                <input
+                  type="number"
+                  min={1}
+                  value={targetCarbs}
+                  onChange={(e) =>
+                    setTargetCarbs(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                />
+              </label>
+              <label className="text-xs text-yellow-400">
+                Fat (g)
+                <input
+                  type="number"
+                  min={1}
+                  value={targetFat}
+                  onChange={(e) =>
+                    setTargetFat(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                />
+              </label>
             </div>
-            <div>
-              <p className="text-blue-400 text-xs mb-0.5">Protein</p>
-              <p className="text-blue-400 font-medium tabular-nums">
-                {dailyTotals.protein.toFixed(1)}g
-              </p>
-            </div>
-            <div>
-              <p className="text-green-400 text-xs mb-0.5">Carbs</p>
-              <p className="text-green-400 font-medium tabular-nums">
-                {dailyTotals.carbs.toFixed(1)}g
-              </p>
-            </div>
-            <div>
-              <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
-              <p className="text-yellow-400 font-medium tabular-nums">
-                {dailyTotals.fat.toFixed(1)}g
-              </p>
-            </div>
+          )}
+
+          <div className="space-y-3">
+            <MacroProgressRow
+              label="Calories"
+              actual={dailyTotals.calories}
+              target={targetCalories}
+              unit=""
+              barClass="bg-zinc-200"
+              labelClass="text-zinc-400"
+            />
+            <MacroProgressRow
+              label="Protein"
+              actual={dailyTotals.protein}
+              target={targetProtein}
+              unit="g"
+              barClass="bg-blue-400"
+              labelClass="text-blue-400"
+            />
+            <MacroProgressRow
+              label="Carbs"
+              actual={dailyTotals.carbs}
+              target={targetCarbs}
+              unit="g"
+              barClass="bg-green-400"
+              labelClass="text-green-400"
+            />
+            <MacroProgressRow
+              label="Fat"
+              actual={dailyTotals.fat}
+              target={targetFat}
+              unit="g"
+              barClass="bg-yellow-400"
+              labelClass="text-yellow-400"
+            />
           </div>
         </div>
 
         {dailyLog.length > 0 && (
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-2 max-h-40 overflow-y-auto">
             <p className="text-[11px] uppercase tracking-wider text-zinc-600">
               Today’s log
             </p>
