@@ -4,10 +4,15 @@ type FoodItem = {
   id: number | string
   name: string
   brand?: string
-  calories: number
-  protein: number
-  carbs: number
-  fat: number
+  calories_100g?: number | null
+  protein_100g?: number | null
+  carbs_100g?: number | null
+  fat_100g?: number | null
+}
+
+function formatMacro(value: number | null | undefined): string {
+  const n = value ?? 0
+  return Number.isInteger(n) ? String(n) : n.toFixed(1)
 }
 
 function App() {
@@ -132,25 +137,25 @@ function App() {
               <div>
                 <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
                 <p className="text-white font-medium tabular-nums">
-                  {item.calories}
+                  {formatMacro(item.calories_100g)}
                 </p>
               </div>
               <div>
                 <p className="text-blue-400 text-xs mb-0.5">Protein</p>
                 <p className="text-blue-400 font-medium tabular-nums">
-                  {item.protein}g
+                  {formatMacro(item.protein_100g)}g
                 </p>
               </div>
               <div>
                 <p className="text-green-400 text-xs mb-0.5">Carbs</p>
                 <p className="text-green-400 font-medium tabular-nums">
-                  {item.carbs}g
+                  {formatMacro(item.carbs_100g)}g
                 </p>
               </div>
               <div>
                 <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
                 <p className="text-yellow-400 font-medium tabular-nums">
-                  {item.fat}g
+                  {formatMacro(item.fat_100g)}g
                 </p>
               </div>
             </div>
