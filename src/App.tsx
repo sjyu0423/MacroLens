@@ -11,6 +11,16 @@ type FoodItem = {
   fat_100g?: number | null
 }
 
+type LoggedItem = {
+  id: string | number
+  name: string
+  weight: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+}
+
 type SpeechRecognitionLike = {
   continuous: boolean
   interimResults: boolean
@@ -22,12 +32,18 @@ type SpeechRecognitionLike = {
   onend: (() => void) | null
 }
 
+function scaleMacroValue(
+  baseline: number | null | undefined,
+  weight: number,
+): number {
+  return Number((((baseline ?? 0) * weight) / 100).toFixed(1))
+}
+
 function scaleMacro(
   baseline: number | null | undefined,
   weight: number,
 ): string {
-  const scaled = ((baseline ?? 0) * weight) / 100
-  return scaled.toFixed(1)
+  return scaleMacroValue(baseline, weight).toFixed(1)
 }
 
 function App() {
@@ -40,8 +56,19 @@ function App() {
   const [isListening, setIsListening] = useState(false)
   const [isProcessingLLM, setIsProcessingLLM] = useState(false)
   const [parsedWeight, setParsedWeight] = useState(100)
+  const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+
+  const dailyTotals = dailyLog.reduce(
+    (acc, item) => ({
+      calories: acc.calories + item.calories,
+      protein: acc.protein + item.protein,
+      carbs: acc.carbs + item.carbs,
+      fat: acc.fat + item.fat,
+    }),
+    { calories: 0, protein: 0, carbs: 0, fat: 0 },
+  )
 
   async function searchFoods(query: string) {
     const q = query.trim()
@@ -212,9 +239,30 @@ function App() {
     }
   }
 
+  function logFoodItem(item: FoodItem) {
+    const logged: LoggedItem = {
+      id: `${item.id}-${Date.now()}`,
+      name: item.name,
+      weight: parsedWeight,
+      calories: scaleMacroValue(item.calories_100g, parsedWeight),
+      protein: scaleMacroValue(item.protein_100g, parsedWeight),
+      carbs: scaleMacroValue(item.carbs_100g, parsedWeight),
+      fat: scaleMacroValue(item.fat_100g, parsedWeight),
+    }
+    setDailyLog((prev) => [...prev, logged])
+  }
+
+  function removeLoggedItem(id: string | number) {
+    setDailyLog((prev) => prev.filter((entry) => entry.id !== id))
+  }
+
+  function clearDay() {
+    setDailyLog([])
+  }
+
   return (
     <div className="bg-black text-white h-screen overflow-y-auto p-8 pb-36 max-w-2xl mx-auto">
-      <header className="mb-8">
+      <header className="mb-6">
         <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
           MacroLens
         </p>
@@ -222,6 +270,88 @@ function App() {
           Alpha Search
         </h1>
       </header>
+
+      <section className="sticky top-0 z-10 bg-black pt-1 pb-2 mb-6">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-medium tracking-wide text-zinc-300">
+              Daily Plate
+            </h2>
+            <button
+              type="button"
+              onClick={clearDay}
+              disabled={dailyLog.length === 0}
+              className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Clear Day
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2 text-sm">
+            <div>
+              <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+              <p className="text-white font-medium tabular-nums">
+                {dailyTotals.calories.toFixed(1)}
+              </p>
+            </div>
+            <div>
+              <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+              <p className="text-blue-400 font-medium tabular-nums">
+                {dailyTotals.protein.toFixed(1)}g
+              </p>
+            </div>
+            <div>
+              <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+              <p className="text-green-400 font-medium tabular-nums">
+                {dailyTotals.carbs.toFixed(1)}g
+              </p>
+            </div>
+            <div>
+              <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+              <p className="text-yellow-400 font-medium tabular-nums">
+                {dailyTotals.fat.toFixed(1)}g
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {dailyLog.length > 0 && (
+          <div className="mt-3 space-y-2">
+            <p className="text-[11px] uppercase tracking-wider text-zinc-600">
+              Today’s log
+            </p>
+            {dailyLog.map((entry) => (
+              <div
+                key={entry.id}
+                className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm text-white truncate">{entry.name}</p>
+                  <p className="text-xs text-zinc-500">
+                    {entry.weight}g · {entry.calories.toFixed(1)} kcal ·{' '}
+                    <span className="text-blue-400">
+                      P {entry.protein.toFixed(1)}
+                    </span>{' '}
+                    <span className="text-green-400">
+                      C {entry.carbs.toFixed(1)}
+                    </span>{' '}
+                    <span className="text-yellow-400">
+                      F {entry.fat.toFixed(1)}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeLoggedItem(entry.id)}
+                  className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <form onSubmit={handleSearchSubmit} className="mb-6">
         <input
@@ -265,7 +395,16 @@ function App() {
         {searchResults.map((item) => (
           <article
             key={item.id}
-            className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3"
+            role="button"
+            tabIndex={0}
+            onClick={() => logFoodItem(item)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                logFoodItem(item)
+              }
+            }}
+            className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
           >
             <div className="flex items-start justify-between gap-3 mb-3">
               <h2 className="text-base font-medium text-white leading-snug">
@@ -279,7 +418,7 @@ function App() {
             </div>
 
             <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
-              {parsedWeight}g
+              {parsedWeight}g · click to log
             </p>
 
             <div className="grid grid-cols-4 gap-2 text-sm">
