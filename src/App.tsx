@@ -30,6 +30,11 @@ type CustomMealIngredient = {
   protein: number
   carbs: number
   fat: number
+  baseWeight: number
+  baseCalories: number
+  baseProtein: number
+  baseCarbs: number
+  baseFat: number
 }
 
 type CustomMealDraft = {
@@ -41,6 +46,37 @@ type CustomMealDraft = {
     protein: number
     carbs: number
     fat: number
+  }
+}
+
+function sumRecipeTotals(ingredients: CustomMealIngredient[]) {
+  return ingredients.reduce(
+    (acc, ing) => ({
+      weight: acc.weight + ing.weight,
+      calories: acc.calories + ing.calories,
+      protein: acc.protein + ing.protein,
+      carbs: acc.carbs + ing.carbs,
+      fat: acc.fat + ing.fat,
+    }),
+    { weight: 0, calories: 0, protein: 0, carbs: 0, fat: 0 },
+  )
+}
+
+function scaleIngredientToWeight(
+  ingredient: CustomMealIngredient,
+  nextWeight: number,
+): CustomMealIngredient {
+  const weight =
+    Number.isFinite(nextWeight) && nextWeight > 0 ? nextWeight : 0.1
+  const baseWeight = ingredient.baseWeight > 0 ? ingredient.baseWeight : 1
+  const scale = weight / baseWeight
+  return {
+    ...ingredient,
+    weight: Number(weight.toFixed(1)),
+    calories: Number((ingredient.baseCalories * scale).toFixed(1)),
+    protein: Number((ingredient.baseProtein * scale).toFixed(1)),
+    carbs: Number((ingredient.baseCarbs * scale).toFixed(1)),
+    fat: Number((ingredient.baseFat * scale).toFixed(1)),
   }
 }
 
@@ -232,7 +268,7 @@ function App() {
   const [targetFat, setTargetFat] = useState(DEFAULT_TARGETS.targetFat)
   const [showEditTargets, setShowEditTargets] = useState(false)
   const [targetsHydrated, setTargetsHydrated] = useState(false)
-  const [customFoodPreview, setCustomFoodPreview] =
+  const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
@@ -431,7 +467,7 @@ function App() {
 
     setIsProcessingLLM(true)
     setError('')
-    setCustomFoodPreview(null)
+    setActiveRecipePreview(null)
 
     try {
       const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -471,47 +507,40 @@ function App() {
       }
 
       const ingredients: CustomMealIngredient[] = Array.isArray(parsed.ingredients)
-        ? parsed.ingredients.map((ing) => ({
-            name: String(ing.name ?? 'Ingredient').trim() || 'Ingredient',
-            weight: Number(ing.weight) || 0,
-            calories: Number(ing.calories) || 0,
-            protein: Number(ing.protein) || 0,
-            carbs: Number(ing.carbs) || 0,
-            fat: Number(ing.fat) || 0,
-          }))
+        ? parsed.ingredients.map((ing) => {
+            const weight = Number(ing.weight) || 0
+            const calories = Number(ing.calories) || 0
+            const protein = Number(ing.protein) || 0
+            const carbs = Number(ing.carbs) || 0
+            const fat = Number(ing.fat) || 0
+            return {
+              name: String(ing.name ?? 'Ingredient').trim() || 'Ingredient',
+              weight,
+              calories,
+              protein,
+              carbs,
+              fat,
+              baseWeight: weight > 0 ? weight : 1,
+              baseCalories: calories,
+              baseProtein: protein,
+              baseCarbs: carbs,
+              baseFat: fat,
+            }
+          })
         : []
-
-      const summed = ingredients.reduce(
-        (acc, ing) => ({
-          weight: acc.weight + ing.weight,
-          calories: acc.calories + ing.calories,
-          protein: acc.protein + ing.protein,
-          carbs: acc.carbs + ing.carbs,
-          fat: acc.fat + ing.fat,
-        }),
-        { weight: 0, calories: 0, protein: 0, carbs: 0, fat: 0 },
-      )
-
-      const totals = {
-        weight: Number(parsed.totals?.weight) || summed.weight,
-        calories: Number(parsed.totals?.calories) || summed.calories,
-        protein: Number(parsed.totals?.protein) || summed.protein,
-        carbs: Number(parsed.totals?.carbs) || summed.carbs,
-        fat: Number(parsed.totals?.fat) || summed.fat,
-      }
 
       const draft: CustomMealDraft = {
         recipeName:
           String(parsed.recipeName ?? 'Custom meal').trim() || 'Custom meal',
         ingredients,
-        totals,
+        totals: sumRecipeTotals(ingredients),
       }
 
-      if (!ingredients.length || totals.weight <= 0) {
+      if (!ingredients.length || draft.totals.weight <= 0) {
         throw new Error('Could not calculate a valid recipe from that description.')
       }
 
-      setCustomFoodPreview(draft)
+      setActiveRecipePreview(draft)
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'LLM processing failed.'
@@ -639,11 +668,25 @@ function App() {
   }
 
   function cancelCustomFoodPreview() {
-    setCustomFoodPreview(null)
+    setActiveRecipePreview(null)
+  }
+
+  function updatePreviewIngredientWeight(index: number, nextWeight: number) {
+    setActiveRecipePreview((prev) => {
+      if (!prev) return prev
+      const ingredients = prev.ingredients.map((ing, i) =>
+        i === index ? scaleIngredientToWeight(ing, nextWeight) : ing,
+      )
+      return {
+        ...prev,
+        ingredients,
+        totals: sumRecipeTotals(ingredients),
+      }
+    })
   }
 
   async function confirmCustomFood() {
-    if (!customFoodPreview) return
+    if (!activeRecipePreview) return
 
     if (!isSupabaseConfigured || !supabase) {
       setError(
@@ -652,7 +695,7 @@ function App() {
       return
     }
 
-    const { recipeName, totals } = customFoodPreview
+    const { recipeName, totals } = activeRecipePreview
     const payload = {
       name: recipeName,
       weight: Number(totals.weight.toFixed(1)),
@@ -681,7 +724,7 @@ function App() {
 
     const loggedMeal = mapRowToLoggedItem(data as DailyLogRow)
     setDailyLog((prev) => [loggedMeal, ...prev])
-    setCustomFoodPreview(null)
+    setActiveRecipePreview(null)
     setRawInput('')
   }
 
@@ -1155,26 +1198,42 @@ function App() {
       </div>
 
       <div className="fixed bottom-0 left-1/2 w-full max-w-2xl -translate-x-1/2 bg-black border-t border-zinc-800 p-4 space-y-3">
-        {customFoodPreview && (
+        {activeRecipePreview && (
           <div className="border border-zinc-800 rounded-lg p-4 bg-zinc-950 max-h-72 overflow-y-auto">
             <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
-              Preview · confirm to log
+              Preview · edit weights · confirm to log
             </p>
             <h3 className="text-base font-medium text-white mb-3">
-              {customFoodPreview.recipeName}
+              {activeRecipePreview.recipeName}
             </h3>
 
             <div className="space-y-2 mb-4">
-              {customFoodPreview.ingredients.map((ing, index) => (
+              {activeRecipePreview.ingredients.map((ing, index) => (
                 <div
                   key={`${ing.name}-${index}`}
                   className="border border-zinc-800 rounded-lg px-3 py-2 bg-zinc-900"
                 >
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <p className="text-sm text-white leading-snug">{ing.name}</p>
-                    <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
-                      {ing.weight.toFixed(0)}g
-                    </span>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-sm text-white leading-snug min-w-0 truncate">
+                      {ing.name}
+                    </p>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min={0.1}
+                        step="any"
+                        value={ing.weight}
+                        onChange={(e) =>
+                          updatePreviewIngredientWeight(
+                            index,
+                            Number(e.target.value),
+                          )
+                        }
+                        className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
+                        aria-label={`Weight in grams for ${ing.name}`}
+                      />
+                      <span className="text-xs text-zinc-500">g</span>
+                    </div>
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-xs">
                     <div>
@@ -1208,31 +1267,31 @@ function App() {
 
             <div className="border border-zinc-700 rounded-lg p-3 mb-4 bg-black">
               <p className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
-                Total Macros · {customFoodPreview.totals.weight.toFixed(0)}g
+                Total Macros · {activeRecipePreview.totals.weight.toFixed(0)}g
               </p>
               <div className="grid grid-cols-4 gap-2 text-sm">
                 <div>
                   <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
                   <p className="text-white font-medium tabular-nums">
-                    {customFoodPreview.totals.calories.toFixed(1)}
+                    {activeRecipePreview.totals.calories.toFixed(1)}
                   </p>
                 </div>
                 <div>
                   <p className="text-blue-400 text-xs mb-0.5">Protein</p>
                   <p className="text-blue-400 font-medium tabular-nums">
-                    {customFoodPreview.totals.protein.toFixed(1)}g
+                    {activeRecipePreview.totals.protein.toFixed(1)}g
                   </p>
                 </div>
                 <div>
                   <p className="text-green-400 text-xs mb-0.5">Carbs</p>
                   <p className="text-green-400 font-medium tabular-nums">
-                    {customFoodPreview.totals.carbs.toFixed(1)}g
+                    {activeRecipePreview.totals.carbs.toFixed(1)}g
                   </p>
                 </div>
                 <div>
                   <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
                   <p className="text-yellow-400 font-medium tabular-nums">
-                    {customFoodPreview.totals.fat.toFixed(1)}g
+                    {activeRecipePreview.totals.fat.toFixed(1)}g
                   </p>
                 </div>
               </div>
