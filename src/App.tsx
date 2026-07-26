@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Mic } from 'lucide-react'
 
 type FoodItem = {
   id: number | string
@@ -10,9 +11,23 @@ type FoodItem = {
   fat_100g?: number | null
 }
 
-function formatMacro(value: number | null | undefined): string {
-  const n = value ?? 0
-  return Number.isInteger(n) ? String(n) : n.toFixed(1)
+type SpeechRecognitionLike = {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  start: () => void
+  stop: () => void
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+}
+
+function scaleMacro(
+  baseline: number | null | undefined,
+  weight: number,
+): string {
+  const scaled = ((baseline ?? 0) * weight) / 100
+  return scaled.toFixed(1)
 }
 
 function App() {
@@ -21,9 +36,16 @@ function App() {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
 
-  async function searchFoods() {
-    const query = searchQuery.trim()
-    if (!query) {
+  const [rawInput, setRawInput] = useState('')
+  const [isListening, setIsListening] = useState(false)
+  const [isProcessingLLM, setIsProcessingLLM] = useState(false)
+  const [parsedWeight, setParsedWeight] = useState(100)
+
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+
+  async function searchFoods(query: string) {
+    const q = query.trim()
+    if (!q) {
       setError('Enter a food to search.')
       setSearchResults([])
       return
@@ -34,7 +56,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `https://calorieapiadmin.com/api/v1/search/foods?q=${encodeURIComponent(query)}`,
+        `https://calorieapiadmin.com/api/v1/search/foods?q=${encodeURIComponent(q)}`,
         {
           headers: {
             'X-API-Key': import.meta.env.VITE_CALORIE_API_KEY,
@@ -48,6 +70,7 @@ function App() {
 
       const payload = await response.json()
       setSearchResults(Array.isArray(payload.data) ? payload.data : [])
+      setSearchQuery(q)
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Network error. Please try again.'
@@ -58,20 +81,139 @@ function App() {
     }
   }
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault()
-    void searchFoods()
+  async function processInput(text: string) {
+    const input = text.trim()
+    if (!input) {
+      setError('Type or dictate a meal first.')
+      return
+    }
+
+    setIsProcessingLLM(true)
+    setError('')
+
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: 'gpt-4.1-nano',
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                "You are a precise data extractor. Extract the food name and the exact weight in grams from the user's text. Return strictly a JSON object with two keys: `food_name` (string) and `weight` (number).",
+            },
+            { role: 'user', content: input },
+          ],
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`LLM extraction failed (${response.status})`)
+      }
+
+      const payload = await response.json()
+      const content = payload.choices?.[0]?.message?.content
+      if (!content || typeof content !== 'string') {
+        throw new Error('LLM returned an empty response.')
+      }
+
+      const parsed = JSON.parse(content) as {
+        food_name?: string
+        weight?: number
+      }
+
+      const foodName = parsed.food_name?.trim()
+      const weight =
+        typeof parsed.weight === 'number' && Number.isFinite(parsed.weight)
+          ? parsed.weight
+          : 100
+
+      if (!foodName) {
+        throw new Error('Could not extract a food name.')
+      }
+
+      setParsedWeight(weight)
+      await searchFoods(foodName)
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'LLM processing failed.'
+      setError(message)
+    } finally {
+      setIsProcessingLLM(false)
+    }
   }
 
-  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+  function toggleListening() {
+    const SpeechRecognitionCtor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => SpeechRecognitionLike
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike
+        }
+      ).webkitSpeechRecognition
+
+    if (!SpeechRecognitionCtor) {
+      setError('Speech recognition is not supported in this browser.')
+      return
+    }
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop()
+      setIsListening(false)
+      return
+    }
+
+    const recognition = new SpeechRecognitionCtor()
+    recognition.continuous = false
+    recognition.interimResults = false
+    recognition.lang = 'en-US'
+    recognition.onresult = (event) => {
+      const transcript = event.results[0]?.[0]?.transcript?.trim()
+      if (transcript) {
+        setRawInput(transcript)
+        void processInput(transcript)
+      }
+    }
+    recognition.onerror = () => setIsListening(false)
+    recognition.onend = () => setIsListening(false)
+    recognitionRef.current = recognition
+    recognition.start()
+    setIsListening(true)
+  }
+
+  function handleSearchSubmit(e: FormEvent) {
+    e.preventDefault()
+    setParsedWeight(100)
+    void searchFoods(searchQuery)
+  }
+
+  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault()
-      void searchFoods()
+      setParsedWeight(100)
+      void searchFoods(searchQuery)
+    }
+  }
+
+  function handleDropzoneKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      void processInput(rawInput)
     }
   }
 
   return (
-    <div className="bg-black text-white h-screen overflow-y-auto p-8 max-w-2xl mx-auto">
+    <div className="bg-black text-white h-screen overflow-y-auto p-8 pb-36 max-w-2xl mx-auto">
       <header className="mb-8">
         <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
           MacroLens
@@ -81,19 +223,19 @@ function App() {
         </h1>
       </header>
 
-      <form onSubmit={handleSubmit} className="mb-6">
+      <form onSubmit={handleSearchSubmit} className="mb-6">
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
+          onKeyDown={handleSearchKeyDown}
           placeholder="Search foods…"
           className="bg-zinc-900 border border-zinc-800 text-white px-4 py-3 rounded-lg w-full mb-4 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
           aria-label="Search foods"
         />
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || isProcessingLLM}
           className="w-full bg-white text-black font-medium px-4 py-3 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isLoading ? 'Searching…' : 'Search'}
@@ -106,13 +248,18 @@ function App() {
         </p>
       )}
 
-      {isLoading && (
-        <p className="text-zinc-500 text-sm mb-4">Loading results…</p>
+      {(isLoading || isProcessingLLM) && (
+        <p className="text-zinc-500 text-sm mb-4">
+          {isProcessingLLM ? 'Extracting meal…' : 'Loading results…'}
+        </p>
       )}
 
-      {!isLoading && searchResults.length === 0 && !error && (
-        <p className="text-zinc-600 text-sm">No results yet.</p>
-      )}
+      {!isLoading &&
+        !isProcessingLLM &&
+        searchResults.length === 0 &&
+        !error && (
+          <p className="text-zinc-600 text-sm">No results yet.</p>
+        )}
 
       <div>
         {searchResults.map((item) => (
@@ -125,42 +272,76 @@ function App() {
                 {item.name}
               </h2>
               {item.brand && (
-                <span className="shrink-0 text-xs text-zinc-500">{item.brand}</span>
+                <span className="shrink-0 text-xs text-zinc-500">
+                  {item.brand}
+                </span>
               )}
             </div>
 
             <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
-              per 100g
+              {parsedWeight}g
             </p>
 
             <div className="grid grid-cols-4 gap-2 text-sm">
               <div>
                 <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
                 <p className="text-white font-medium tabular-nums">
-                  {formatMacro(item.calories_100g)}
+                  {scaleMacro(item.calories_100g, parsedWeight)}
                 </p>
               </div>
               <div>
                 <p className="text-blue-400 text-xs mb-0.5">Protein</p>
                 <p className="text-blue-400 font-medium tabular-nums">
-                  {formatMacro(item.protein_100g)}g
+                  {scaleMacro(item.protein_100g, parsedWeight)}g
                 </p>
               </div>
               <div>
                 <p className="text-green-400 text-xs mb-0.5">Carbs</p>
                 <p className="text-green-400 font-medium tabular-nums">
-                  {formatMacro(item.carbs_100g)}g
+                  {scaleMacro(item.carbs_100g, parsedWeight)}g
                 </p>
               </div>
               <div>
                 <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
                 <p className="text-yellow-400 font-medium tabular-nums">
-                  {formatMacro(item.fat_100g)}g
+                  {scaleMacro(item.fat_100g, parsedWeight)}g
                 </p>
               </div>
             </div>
           </article>
         ))}
+      </div>
+
+      <div className="fixed bottom-0 left-1/2 w-full max-w-2xl -translate-x-1/2 bg-black border-t border-zinc-800 p-4">
+        <div className="relative flex items-center gap-2">
+          <input
+            type="text"
+            value={rawInput}
+            onChange={(e) => setRawInput(e.target.value)}
+            onKeyDown={handleDropzoneKeyDown}
+            placeholder="Type or dictate meal (e.g., 192g salmon)..."
+            disabled={isProcessingLLM}
+            className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-12 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+            aria-label="Type or dictate meal"
+          />
+          <button
+            type="button"
+            onClick={toggleListening}
+            disabled={isProcessingLLM}
+            className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors ${
+              isListening
+                ? 'animate-pulse text-cyan-400'
+                : 'text-zinc-500 hover:text-white'
+            }`}
+            aria-label={isListening ? 'Stop listening' : 'Start dictation'}
+            aria-pressed={isListening}
+          >
+            <Mic size={18} />
+          </button>
+        </div>
+        {isProcessingLLM && (
+          <p className="text-zinc-500 text-xs mt-2">Processing with GPT…</p>
+        )}
       </div>
     </div>
   )
