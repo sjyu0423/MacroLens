@@ -82,6 +82,37 @@ const DEFAULT_TARGETS = {
 
 type MacroTargets = typeof DEFAULT_TARGETS
 
+function formatLocalDate(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function todayLocalDate(): string {
+  return formatLocalDate(new Date())
+}
+
+function shiftLocalDate(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  date.setDate(date.getDate() + days)
+  return formatLocalDate(date)
+}
+
+/** Inclusive local-day bounds as ISO strings for timestamptz filtering. */
+function localDayBounds(dateStr: string): { start: string; end: string } {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const start = new Date(y, m - 1, d, 0, 0, 0, 0)
+  const end = new Date(y, m - 1, d + 1, 0, 0, 0, 0)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+function localNoonISO(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(y, m - 1, d, 12, 0, 0, 0).toISOString()
+}
+
 function loadTargets(): MacroTargets {
   try {
     const raw = localStorage.getItem(TARGETS_STORAGE_KEY)
@@ -173,6 +204,7 @@ function App() {
   const [cardWeights, setCardWeights] = useState<Record<string, number>>({})
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
   const [isSyncingLog, setIsSyncingLog] = useState(false)
+  const [selectedDate, setSelectedDate] = useState(() => todayLocalDate())
   const [targetCalories, setTargetCalories] = useState(DEFAULT_TARGETS.targetCalories)
   const [targetProtein, setTargetProtein] = useState(DEFAULT_TARGETS.targetProtein)
   const [targetCarbs, setTargetCarbs] = useState(DEFAULT_TARGETS.targetCarbs)
@@ -257,9 +289,12 @@ function App() {
 
     async function loadDailyLogs() {
       setIsSyncingLog(true)
+      const { start, end } = localDayBounds(selectedDate)
       const { data, error: fetchError } = await supabase!
         .from('daily_logs')
         .select('*')
+        .gte('created_at', start)
+        .lt('created_at', end)
         .order('created_at', { ascending: false })
 
       if (cancelled) return
@@ -278,7 +313,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [session])
+  }, [session, selectedDate])
 
   useEffect(() => {
     setCardWeights(
@@ -525,6 +560,7 @@ function App() {
       protein: scaleMacroValue(item.protein_100g, weight),
       carbs: scaleMacroValue(item.carbs_100g, weight),
       fat: scaleMacroValue(item.fat_100g, weight),
+      created_at: localNoonISO(selectedDate),
     }
 
     setIsSyncingLog(true)
@@ -703,10 +739,52 @@ function App() {
 
       <section className="sticky top-0 z-10 bg-black pt-1 pb-2 mb-6">
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-medium tracking-wide text-zinc-300">
-              Daily Plate{isSyncingLog ? ' · syncing…' : ''}
-            </h2>
+          <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-sm font-medium tracking-wide text-zinc-300 shrink-0">
+                Daily Plate{isSyncingLog ? ' · syncing…' : ''}
+              </h2>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedDate((d) => shiftLocalDate(d, -1))
+                  }
+                  className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
+                  aria-label="Previous day"
+                >
+                  ‹
+                </button>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) setSelectedDate(e.target.value)
+                  }}
+                  className="bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-1.5 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
+                  aria-label="Selected date"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedDate((d) => shiftLocalDate(d, 1))
+                  }
+                  className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
+                  aria-label="Next day"
+                >
+                  ›
+                </button>
+                {selectedDate !== todayLocalDate() && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayLocalDate())}
+                    className="text-xs text-zinc-500 hover:text-white transition-colors ml-1"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex items-center gap-3">
               <button
                 type="button"
