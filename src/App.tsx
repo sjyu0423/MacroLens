@@ -1,5 +1,6 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Mic } from 'lucide-react'
+import { isSupabaseConfigured, supabase } from './lib/supabase'
 
 type FoodItem = {
   id: number | string
@@ -19,6 +20,17 @@ type LoggedItem = {
   protein: number
   carbs: number
   fat: number
+}
+
+type DailyLogRow = {
+  id: string
+  created_at: string
+  name: string
+  weight: number | string
+  calories: number | string
+  protein: number | string
+  carbs: number | string
+  fat: number | string
 }
 
 type SpeechRecognitionLike = {
@@ -46,6 +58,18 @@ function scaleMacro(
   return scaleMacroValue(baseline, weight).toFixed(1)
 }
 
+function mapRowToLoggedItem(row: DailyLogRow): LoggedItem {
+  return {
+    id: row.id,
+    name: row.name,
+    weight: Number(row.weight),
+    calories: Number(row.calories),
+    protein: Number(row.protein),
+    carbs: Number(row.carbs),
+    fat: Number(row.fat),
+  }
+}
+
 function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<FoodItem[]>([])
@@ -57,6 +81,7 @@ function App() {
   const [isProcessingLLM, setIsProcessingLLM] = useState(false)
   const [parsedWeight, setParsedWeight] = useState(100)
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
+  const [isSyncingLog, setIsSyncingLog] = useState(false)
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -69,6 +94,36 @@ function App() {
     }),
     { calories: 0, protein: 0, carbs: 0, fat: 0 },
   )
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return
+
+    let cancelled = false
+
+    async function loadDailyLogs() {
+      setIsSyncingLog(true)
+      const { data, error: fetchError } = await supabase!
+        .from('daily_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+
+      if (cancelled) return
+
+      if (fetchError) {
+        setError(`Failed to load daily logs: ${fetchError.message}`)
+      } else {
+        setDailyLog((data as DailyLogRow[] | null)?.map(mapRowToLoggedItem) ?? [])
+      }
+
+      setIsSyncingLog(false)
+    }
+
+    void loadDailyLogs()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function searchFoods(query: string) {
     const q = query.trim()
@@ -239,9 +294,15 @@ function App() {
     }
   }
 
-  function logFoodItem(item: FoodItem) {
-    const logged: LoggedItem = {
-      id: `${item.id}-${Date.now()}`,
+  async function logFoodItem(item: FoodItem) {
+    if (!isSupabaseConfigured || !supabase) {
+      setError(
+        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      )
+      return
+    }
+
+    const payload = {
       name: item.name,
       weight: parsedWeight,
       calories: scaleMacroValue(item.calories_100g, parsedWeight),
@@ -249,14 +310,73 @@ function App() {
       carbs: scaleMacroValue(item.carbs_100g, parsedWeight),
       fat: scaleMacroValue(item.fat_100g, parsedWeight),
     }
-    setDailyLog((prev) => [...prev, logged])
+
+    setIsSyncingLog(true)
+    setError('')
+
+    const { data, error: insertError } = await supabase
+      .from('daily_logs')
+      .insert(payload)
+      .select()
+      .single()
+
+    setIsSyncingLog(false)
+
+    if (insertError || !data) {
+      setError(`Failed to log item: ${insertError?.message ?? 'Unknown error'}`)
+      return
+    }
+
+    const logged = mapRowToLoggedItem(data as DailyLogRow)
+    setDailyLog((prev) => [logged, ...prev])
   }
 
-  function removeLoggedItem(id: string | number) {
+  async function removeLoggedItem(id: string | number) {
+    if (!isSupabaseConfigured || !supabase) {
+      setError(
+        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      )
+      return
+    }
+
+    setIsSyncingLog(true)
+    const { error: deleteError } = await supabase
+      .from('daily_logs')
+      .delete()
+      .eq('id', id)
+
+    setIsSyncingLog(false)
+
+    if (deleteError) {
+      setError(`Failed to remove item: ${deleteError.message}`)
+      return
+    }
+
     setDailyLog((prev) => prev.filter((entry) => entry.id !== id))
   }
 
-  function clearDay() {
+  async function clearDay() {
+    if (!isSupabaseConfigured || !supabase) {
+      setDailyLog([])
+      return
+    }
+
+    const ids = dailyLog.map((entry) => entry.id)
+    if (ids.length === 0) return
+
+    setIsSyncingLog(true)
+    const { error: deleteError } = await supabase
+      .from('daily_logs')
+      .delete()
+      .in('id', ids)
+
+    setIsSyncingLog(false)
+
+    if (deleteError) {
+      setError(`Failed to clear day: ${deleteError.message}`)
+      return
+    }
+
     setDailyLog([])
   }
 
@@ -271,16 +391,29 @@ function App() {
         </h1>
       </header>
 
+      {!isSupabaseConfigured && (
+        <div
+          className="mb-6 rounded-lg border border-amber-800/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-200"
+          role="status"
+        >
+          Missing Supabase config. Add{' '}
+          <code className="text-amber-100">VITE_SUPABASE_URL</code> and{' '}
+          <code className="text-amber-100">VITE_SUPABASE_ANON_KEY</code> to{' '}
+          <code className="text-amber-100">.env.local</code>, then restart the
+          dev server.
+        </div>
+      )}
+
       <section className="sticky top-0 z-10 bg-black pt-1 pb-2 mb-6">
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium tracking-wide text-zinc-300">
-              Daily Plate
+              Daily Plate{isSyncingLog ? ' · syncing…' : ''}
             </h2>
             <button
               type="button"
-              onClick={clearDay}
-              disabled={dailyLog.length === 0}
+              onClick={() => void clearDay()}
+              disabled={dailyLog.length === 0 || isSyncingLog}
               className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Clear Day
@@ -342,8 +475,9 @@ function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => removeLoggedItem(entry.id)}
-                  className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors"
+                  onClick={() => void removeLoggedItem(entry.id)}
+                  disabled={isSyncingLog}
+                  className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors disabled:opacity-40"
                 >
                   Remove
                 </button>
@@ -397,11 +531,11 @@ function App() {
             key={item.id}
             role="button"
             tabIndex={0}
-            onClick={() => logFoodItem(item)}
+            onClick={() => void logFoodItem(item)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                logFoodItem(item)
+                void logFoodItem(item)
               }
             }}
             className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
