@@ -23,13 +23,25 @@ type LoggedItem = {
   fat: number
 }
 
-type CustomMealDraft = {
+type CustomMealIngredient = {
   name: string
   weight: number
   calories: number
   protein: number
   carbs: number
   fat: number
+}
+
+type CustomMealDraft = {
+  recipeName: string
+  ingredients: CustomMealIngredient[]
+  totals: {
+    weight: number
+    calories: number
+    protein: number
+    carbs: number
+    fat: number
+  }
 }
 
 type DailyLogRow = {
@@ -623,7 +635,7 @@ function App() {
             {
               role: 'system',
               content:
-                'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with keys: name (string, short meal title), weight (number, total grams), calories (number), protein (number, grams), carbs (number, grams), and fat (number, grams). Use realistic USDA-style estimates. Do not include any other keys or commentary.',
+                'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with: recipeName (string, short meal title), ingredients (array of objects each with name, weight in grams, calories, protein, carbs, fat), and totals (object summing weight, calories, protein, carbs, fat across all ingredients). Use realistic USDA-style estimates. Do not include any other keys or commentary.',
             },
             { role: 'user', content: prompt },
           ],
@@ -640,17 +652,50 @@ function App() {
         throw new Error('LLM returned an empty response.')
       }
 
-      const parsed = JSON.parse(content) as Partial<CustomMealDraft>
-      const draft: CustomMealDraft = {
-        name: String(parsed.name ?? 'Custom meal').trim() || 'Custom meal',
-        weight: Number(parsed.weight) || 0,
-        calories: Number(parsed.calories) || 0,
-        protein: Number(parsed.protein) || 0,
-        carbs: Number(parsed.carbs) || 0,
-        fat: Number(parsed.fat) || 0,
+      const parsed = JSON.parse(content) as {
+        recipeName?: string
+        ingredients?: Array<Partial<CustomMealIngredient>>
+        totals?: Partial<CustomMealDraft['totals']>
       }
 
-      if (!draft.weight || draft.calories < 0) {
+      const ingredients: CustomMealIngredient[] = Array.isArray(parsed.ingredients)
+        ? parsed.ingredients.map((ing) => ({
+            name: String(ing.name ?? 'Ingredient').trim() || 'Ingredient',
+            weight: Number(ing.weight) || 0,
+            calories: Number(ing.calories) || 0,
+            protein: Number(ing.protein) || 0,
+            carbs: Number(ing.carbs) || 0,
+            fat: Number(ing.fat) || 0,
+          }))
+        : []
+
+      const summed = ingredients.reduce(
+        (acc, ing) => ({
+          weight: acc.weight + ing.weight,
+          calories: acc.calories + ing.calories,
+          protein: acc.protein + ing.protein,
+          carbs: acc.carbs + ing.carbs,
+          fat: acc.fat + ing.fat,
+        }),
+        { weight: 0, calories: 0, protein: 0, carbs: 0, fat: 0 },
+      )
+
+      const totals = {
+        weight: Number(parsed.totals?.weight) || summed.weight,
+        calories: Number(parsed.totals?.calories) || summed.calories,
+        protein: Number(parsed.totals?.protein) || summed.protein,
+        carbs: Number(parsed.totals?.carbs) || summed.carbs,
+        fat: Number(parsed.totals?.fat) || summed.fat,
+      }
+
+      const draft: CustomMealDraft = {
+        recipeName:
+          String(parsed.recipeName ?? 'Custom meal').trim() || 'Custom meal',
+        ingredients,
+        totals,
+      }
+
+      if (!ingredients.length || totals.weight <= 0) {
         throw new Error('Could not calculate a valid recipe from that description.')
       }
 
@@ -678,13 +723,14 @@ function App() {
       return
     }
 
+    const { recipeName, totals } = customFoodPreview
     const payload = {
-      name: customFoodPreview.name,
-      weight: Number(customFoodPreview.weight.toFixed(1)),
-      calories: Number(customFoodPreview.calories.toFixed(1)),
-      protein: Number(customFoodPreview.protein.toFixed(1)),
-      carbs: Number(customFoodPreview.carbs.toFixed(1)),
-      fat: Number(customFoodPreview.fat.toFixed(1)),
+      name: recipeName,
+      weight: Number(totals.weight.toFixed(1)),
+      calories: Number(totals.calories.toFixed(1)),
+      protein: Number(totals.protein.toFixed(1)),
+      carbs: Number(totals.carbs.toFixed(1)),
+      fat: Number(totals.fat.toFixed(1)),
       created_at: localNoonISO(selectedDate),
     }
 
@@ -892,38 +938,84 @@ function App() {
               <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
                 Preview · confirm to log
               </p>
-              <h3 className="text-base font-medium text-white mb-1">
-                {customFoodPreview.name}
+              <h3 className="text-base font-medium text-white mb-3">
+                {customFoodPreview.recipeName}
               </h3>
-              <p className="text-xs text-zinc-500 mb-3">
-                {customFoodPreview.weight.toFixed(0)}g total
-              </p>
-              <div className="grid grid-cols-4 gap-2 text-sm mb-4">
-                <div>
-                  <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
-                  <p className="text-white font-medium tabular-nums">
-                    {customFoodPreview.calories.toFixed(1)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-blue-400 text-xs mb-0.5">Protein</p>
-                  <p className="text-blue-400 font-medium tabular-nums">
-                    {customFoodPreview.protein.toFixed(1)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-green-400 text-xs mb-0.5">Carbs</p>
-                  <p className="text-green-400 font-medium tabular-nums">
-                    {customFoodPreview.carbs.toFixed(1)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
-                  <p className="text-yellow-400 font-medium tabular-nums">
-                    {customFoodPreview.fat.toFixed(1)}g
-                  </p>
+
+              <div className="max-h-56 overflow-y-auto space-y-2 mb-4 pr-1">
+                {customFoodPreview.ingredients.map((ing, index) => (
+                  <div
+                    key={`${ing.name}-${index}`}
+                    className="border border-zinc-800 rounded-lg px-3 py-2 bg-zinc-900"
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <p className="text-sm text-white leading-snug">{ing.name}</p>
+                      <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
+                        {ing.weight.toFixed(0)}g
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-xs">
+                      <div>
+                        <p className="text-zinc-600 mb-0.5">Cal</p>
+                        <p className="text-white tabular-nums">
+                          {ing.calories.toFixed(1)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-blue-400/70 mb-0.5">P</p>
+                        <p className="text-blue-400 tabular-nums">
+                          {ing.protein.toFixed(1)}g
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-green-400/70 mb-0.5">C</p>
+                        <p className="text-green-400 tabular-nums">
+                          {ing.carbs.toFixed(1)}g
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-yellow-400/70 mb-0.5">F</p>
+                        <p className="text-yellow-400 tabular-nums">
+                          {ing.fat.toFixed(1)}g
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="border border-zinc-700 rounded-lg p-3 mb-4 bg-black">
+                <p className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
+                  Total Macros · {customFoodPreview.totals.weight.toFixed(0)}g
+                </p>
+                <div className="grid grid-cols-4 gap-2 text-sm">
+                  <div>
+                    <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+                    <p className="text-white font-medium tabular-nums">
+                      {customFoodPreview.totals.calories.toFixed(1)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+                    <p className="text-blue-400 font-medium tabular-nums">
+                      {customFoodPreview.totals.protein.toFixed(1)}g
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+                    <p className="text-green-400 font-medium tabular-nums">
+                      {customFoodPreview.totals.carbs.toFixed(1)}g
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+                    <p className="text-yellow-400 font-medium tabular-nums">
+                      {customFoodPreview.totals.fat.toFixed(1)}g
+                    </p>
+                  </div>
                 </div>
               </div>
+
               <div className="flex gap-2">
                 <button
                   type="button"
