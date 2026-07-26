@@ -23,6 +23,15 @@ type LoggedItem = {
   fat: number
 }
 
+type CustomMealDraft = {
+  name: string
+  weight: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+}
+
 type DailyLogRow = {
   id: string
   created_at: string
@@ -211,6 +220,11 @@ function App() {
   const [targetFat, setTargetFat] = useState(DEFAULT_TARGETS.targetFat)
   const [showEditTargets, setShowEditTargets] = useState(false)
   const [targetsHydrated, setTargetsHydrated] = useState(false)
+  const [showCustomFood, setShowCustomFood] = useState(false)
+  const [customFoodText, setCustomFoodText] = useState('')
+  const [isCalculatingRecipe, setIsCalculatingRecipe] = useState(false)
+  const [customFoodPreview, setCustomFoodPreview] =
+    useState<CustomMealDraft | null>(null)
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -583,6 +597,120 @@ function App() {
     setDailyLog((prev) => [logged, ...prev])
   }
 
+  async function calculateCustomRecipe(e: FormEvent) {
+    e.preventDefault()
+    const prompt = customFoodText.trim()
+    if (!prompt) {
+      setError('Describe your meal or ingredients first.')
+      return
+    }
+
+    setIsCalculatingRecipe(true)
+    setError('')
+    setCustomFoodPreview(null)
+
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with keys: name (string, short meal title), weight (number, total grams), calories (number), protein (number, grams), carbs (number, grams), and fat (number, grams). Use realistic USDA-style estimates. Do not include any other keys or commentary.',
+            },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`Recipe calculation failed (${response.status})`)
+      }
+
+      const payload = await response.json()
+      const content = payload.choices?.[0]?.message?.content
+      if (!content || typeof content !== 'string') {
+        throw new Error('LLM returned an empty response.')
+      }
+
+      const parsed = JSON.parse(content) as Partial<CustomMealDraft>
+      const draft: CustomMealDraft = {
+        name: String(parsed.name ?? 'Custom meal').trim() || 'Custom meal',
+        weight: Number(parsed.weight) || 0,
+        calories: Number(parsed.calories) || 0,
+        protein: Number(parsed.protein) || 0,
+        carbs: Number(parsed.carbs) || 0,
+        fat: Number(parsed.fat) || 0,
+      }
+
+      if (!draft.weight || draft.calories < 0) {
+        throw new Error('Could not calculate a valid recipe from that description.')
+      }
+
+      setCustomFoodPreview(draft)
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Recipe calculation failed.'
+      setError(message)
+    } finally {
+      setIsCalculatingRecipe(false)
+    }
+  }
+
+  function cancelCustomFoodPreview() {
+    setCustomFoodPreview(null)
+  }
+
+  async function confirmCustomFood() {
+    if (!customFoodPreview) return
+
+    if (!isSupabaseConfigured || !supabase) {
+      setError(
+        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      )
+      return
+    }
+
+    const payload = {
+      name: customFoodPreview.name,
+      weight: Number(customFoodPreview.weight.toFixed(1)),
+      calories: Number(customFoodPreview.calories.toFixed(1)),
+      protein: Number(customFoodPreview.protein.toFixed(1)),
+      carbs: Number(customFoodPreview.carbs.toFixed(1)),
+      fat: Number(customFoodPreview.fat.toFixed(1)),
+      created_at: localNoonISO(selectedDate),
+    }
+
+    setIsSyncingLog(true)
+    setError('')
+
+    const { data, error: insertError } = await supabase
+      .from('daily_logs')
+      .insert(payload)
+      .select()
+      .single()
+
+    setIsSyncingLog(false)
+
+    if (insertError || !data) {
+      setError(`Failed to log custom meal: ${insertError?.message ?? 'Unknown error'}`)
+      return
+    }
+
+    const logged = mapRowToLoggedItem(data as DailyLogRow)
+    setDailyLog((prev) => [logged, ...prev])
+    setCustomFoodPreview(null)
+    setCustomFoodText('')
+    setShowCustomFood(false)
+  }
+
   async function removeLoggedItem(id: string | number) {
     if (!isSupabaseConfigured || !supabase) {
       setError(
@@ -715,14 +843,109 @@ function App() {
             Alpha Search
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleSignOut()}
-          className="text-xs text-zinc-500 hover:text-white transition-colors mt-1"
-        >
-          Sign Out
-        </button>
+        <div className="flex items-center gap-3 mt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setShowCustomFood((open) => !open)
+              setCustomFoodPreview(null)
+              setError('')
+            }}
+            className="text-xs text-zinc-500 hover:text-white transition-colors"
+          >
+            {showCustomFood ? 'Close Custom' : 'Add Custom Food'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="text-xs text-zinc-500 hover:text-white transition-colors"
+          >
+            Sign Out
+          </button>
+        </div>
       </header>
+
+      {showCustomFood && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-6">
+          <p className="text-sm text-zinc-300 mb-3">Custom recipe calculator</p>
+          <form onSubmit={calculateCustomRecipe} className="space-y-3">
+            <textarea
+              value={customFoodText}
+              onChange={(e) => setCustomFoodText(e.target.value)}
+              rows={4}
+              placeholder='e.g., 300g chicken breast, 150g white rice, 15g olive oil'
+              disabled={isCalculatingRecipe || isSyncingLog}
+              className="w-full bg-zinc-950 border border-zinc-800 text-white text-sm px-4 py-3 rounded-lg placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 resize-y disabled:opacity-50"
+              aria-label="Custom meal description"
+            />
+            <button
+              type="submit"
+              disabled={isCalculatingRecipe || isSyncingLog}
+              className="w-full bg-white text-black font-medium px-4 py-3 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isCalculatingRecipe ? 'Calculating…' : 'Calculate Recipe'}
+            </button>
+          </form>
+
+          {customFoodPreview && (
+            <div className="mt-4 border border-zinc-800 rounded-lg p-4 bg-zinc-950">
+              <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
+                Preview · confirm to log
+              </p>
+              <h3 className="text-base font-medium text-white mb-1">
+                {customFoodPreview.name}
+              </h3>
+              <p className="text-xs text-zinc-500 mb-3">
+                {customFoodPreview.weight.toFixed(0)}g total
+              </p>
+              <div className="grid grid-cols-4 gap-2 text-sm mb-4">
+                <div>
+                  <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+                  <p className="text-white font-medium tabular-nums">
+                    {customFoodPreview.calories.toFixed(1)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+                  <p className="text-blue-400 font-medium tabular-nums">
+                    {customFoodPreview.protein.toFixed(1)}g
+                  </p>
+                </div>
+                <div>
+                  <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+                  <p className="text-green-400 font-medium tabular-nums">
+                    {customFoodPreview.carbs.toFixed(1)}g
+                  </p>
+                </div>
+                <div>
+                  <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+                  <p className="text-yellow-400 font-medium tabular-nums">
+                    {customFoodPreview.fat.toFixed(1)}g
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={cancelCustomFoodPreview}
+                  disabled={isSyncingLog}
+                  className="flex-1 border border-zinc-700 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void confirmCustomFood()}
+                  disabled={isSyncingLog}
+                  className="flex-1 bg-white text-black font-medium px-4 py-2 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                >
+                  {isSyncingLog ? 'Logging…' : 'Confirm & Log'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {!isSupabaseConfigured && (
         <div
