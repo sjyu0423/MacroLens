@@ -75,8 +75,8 @@ function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [loginEmail, setLoginEmail] = useState('')
-  const [isSendingMagicLink, setIsSendingMagicLink] = useState(false)
-  const [magicLinkSent, setMagicLinkSent] = useState(false)
+  const [password, setPassword] = useState('')
+  const [isSigningIn, setIsSigningIn] = useState(false)
   const [authError, setAuthError] = useState('')
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -173,31 +173,24 @@ function App() {
     }
 
     const email = loginEmail.trim()
-    if (!email) {
-      setAuthError('Enter your email to sign in.')
+    if (!email || !password) {
+      setAuthError('Enter your email and password to sign in.')
       return
     }
 
-    setIsSendingMagicLink(true)
+    setIsSigningIn(true)
     setAuthError('')
-    setMagicLinkSent(false)
 
-    const { error: otpError } = await supabase.auth.signInWithOtp({
+    const { error: signInError } = await supabase.auth.signInWithPassword({
       email,
-      options: {
-        shouldCreateUser: false,
-        emailRedirectTo: window.location.origin,
-      },
+      password,
     })
 
-    setIsSendingMagicLink(false)
+    setIsSigningIn(false)
 
-    if (otpError) {
-      setAuthError(otpError.message)
-      return
+    if (signInError) {
+      setAuthError(signInError.message)
     }
-
-    setMagicLinkSent(true)
   }
 
   async function handleSignOut() {
@@ -502,28 +495,32 @@ function App() {
               onChange={(e) => setLoginEmail(e.target.value)}
               placeholder="Email"
               autoComplete="email"
-              disabled={!isSupabaseConfigured || isSendingMagicLink}
+              disabled={!isSupabaseConfigured || isSigningIn}
               className="bg-zinc-900 border border-zinc-800 text-white px-4 py-3 rounded-lg w-full placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
               aria-label="Email"
             />
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password..."
+              autoComplete="current-password"
+              disabled={!isSupabaseConfigured || isSigningIn}
+              className="bg-zinc-900 border border-zinc-800 text-white px-4 py-3 rounded-lg w-full placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+              aria-label="Password"
+            />
             <button
               type="submit"
-              disabled={!isSupabaseConfigured || isSendingMagicLink}
+              disabled={!isSupabaseConfigured || isSigningIn}
               className="w-full bg-white text-black font-medium px-4 py-3 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isSendingMagicLink ? 'Sending…' : 'Sign In'}
+              {isSigningIn ? 'Signing in…' : 'Sign In'}
             </button>
           </form>
 
           {authError && (
             <p className="text-red-500 text-sm mt-4" role="alert">
               {authError}
-            </p>
-          )}
-
-          {magicLinkSent && (
-            <p className="text-zinc-400 text-sm mt-4" role="status">
-              Check your email for the secure login link.
             </p>
           )}
         </div>
