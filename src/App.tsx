@@ -170,6 +170,7 @@ function App() {
   const [isListening, setIsListening] = useState(false)
   const [isProcessingLLM, setIsProcessingLLM] = useState(false)
   const [parsedWeight, setParsedWeight] = useState(100)
+  const [cardWeights, setCardWeights] = useState<Record<string, number>>({})
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
   const [isSyncingLog, setIsSyncingLog] = useState(false)
   const [targetCalories, setTargetCalories] = useState(DEFAULT_TARGETS.targetCalories)
@@ -278,6 +279,14 @@ function App() {
       cancelled = true
     }
   }, [session])
+
+  useEffect(() => {
+    setCardWeights(
+      Object.fromEntries(
+        searchResults.map((item) => [String(item.id), parsedWeight]),
+      ),
+    )
+  }, [searchResults, parsedWeight])
 
   async function handleSignIn(e: FormEvent) {
     e.preventDefault()
@@ -486,6 +495,20 @@ function App() {
     }
   }
 
+  function getCardWeight(itemId: string | number): number {
+    const value = cardWeights[String(itemId)]
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+      ? value
+      : parsedWeight
+  }
+
+  function updateCardWeight(itemId: string | number, next: number) {
+    setCardWeights((prev) => ({
+      ...prev,
+      [String(itemId)]: next,
+    }))
+  }
+
   async function logFoodItem(item: FoodItem) {
     if (!isSupabaseConfigured || !supabase) {
       setError(
@@ -494,13 +517,14 @@ function App() {
       return
     }
 
+    const weight = getCardWeight(item.id)
     const payload = {
       name: item.name,
-      weight: parsedWeight,
-      calories: scaleMacroValue(item.calories_100g, parsedWeight),
-      protein: scaleMacroValue(item.protein_100g, parsedWeight),
-      carbs: scaleMacroValue(item.carbs_100g, parsedWeight),
-      fat: scaleMacroValue(item.fat_100g, parsedWeight),
+      weight,
+      calories: scaleMacroValue(item.calories_100g, weight),
+      protein: scaleMacroValue(item.protein_100g, weight),
+      carbs: scaleMacroValue(item.carbs_100g, weight),
+      fat: scaleMacroValue(item.fat_100g, weight),
     }
 
     setIsSyncingLog(true)
@@ -869,63 +893,85 @@ function App() {
         )}
 
       <div>
-        {searchResults.map((item) => (
-          <article
-            key={item.id}
-            role="button"
-            tabIndex={0}
-            onClick={() => void logFoodItem(item)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                void logFoodItem(item)
-              }
-            }}
-            className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
-          >
-            <div className="flex items-start justify-between gap-3 mb-3">
-              <h2 className="text-base font-medium text-white leading-snug">
-                {item.name}
-              </h2>
-              {item.brand && (
-                <span className="shrink-0 text-xs text-zinc-500">
-                  {item.brand}
+        {searchResults.map((item) => {
+          const weight = getCardWeight(item.id)
+          return (
+            <article
+              key={item.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => void logFoodItem(item)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  void logFoodItem(item)
+                }
+              }}
+              className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
+            >
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <h2 className="text-base font-medium text-white leading-snug">
+                  {item.name}
+                </h2>
+                {item.brand && (
+                  <span className="shrink-0 text-xs text-zinc-500">
+                    {item.brand}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 mb-3">
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={weight}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    const next = Number(e.target.value)
+                    updateCardWeight(
+                      item.id,
+                      Number.isFinite(next) && next > 0 ? next : 1,
+                    )
+                  }}
+                  className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
+                  aria-label={`Weight in grams for ${item.name}`}
+                />
+                <span className="text-[11px] uppercase tracking-wider text-zinc-600">
+                  g · click card to log
                 </span>
-              )}
-            </div>
+              </div>
 
-            <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
-              {parsedWeight}g · click to log
-            </p>
-
-            <div className="grid grid-cols-4 gap-2 text-sm">
-              <div>
-                <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
-                <p className="text-white font-medium tabular-nums">
-                  {scaleMacro(item.calories_100g, parsedWeight)}
-                </p>
+              <div className="grid grid-cols-4 gap-2 text-sm">
+                <div>
+                  <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+                  <p className="text-white font-medium tabular-nums">
+                    {scaleMacro(item.calories_100g, weight)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+                  <p className="text-blue-400 font-medium tabular-nums">
+                    {scaleMacro(item.protein_100g, weight)}g
+                  </p>
+                </div>
+                <div>
+                  <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+                  <p className="text-green-400 font-medium tabular-nums">
+                    {scaleMacro(item.carbs_100g, weight)}g
+                  </p>
+                </div>
+                <div>
+                  <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+                  <p className="text-yellow-400 font-medium tabular-nums">
+                    {scaleMacro(item.fat_100g, weight)}g
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-blue-400 text-xs mb-0.5">Protein</p>
-                <p className="text-blue-400 font-medium tabular-nums">
-                  {scaleMacro(item.protein_100g, parsedWeight)}g
-                </p>
-              </div>
-              <div>
-                <p className="text-green-400 text-xs mb-0.5">Carbs</p>
-                <p className="text-green-400 font-medium tabular-nums">
-                  {scaleMacro(item.carbs_100g, parsedWeight)}g
-                </p>
-              </div>
-              <div>
-                <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
-                <p className="text-yellow-400 font-medium tabular-nums">
-                  {scaleMacro(item.fat_100g, parsedWeight)}g
-                </p>
-              </div>
-            </div>
-          </article>
-        ))}
+            </article>
+          )
+        })}
       </div>
 
       <div className="fixed bottom-0 left-1/2 w-full max-w-2xl -translate-x-1/2 bg-black border-t border-zinc-800 p-4">
