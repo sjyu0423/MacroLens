@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Mic } from 'lucide-react'
+import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
 type FoodItem = {
@@ -71,6 +72,13 @@ function mapRowToLoggedItem(row: DailyLogRow): LoggedItem {
 }
 
 function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [isSendingMagicLink, setIsSendingMagicLink] = useState(false)
+  const [magicLinkSent, setMagicLinkSent] = useState(false)
+  const [authError, setAuthError] = useState('')
+
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<FoodItem[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -96,7 +104,37 @@ function App() {
   )
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false)
+      return
+    }
+
+    let cancelled = false
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (cancelled) return
+      setSession(data.session)
+      setAuthLoading(false)
+    })
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      setAuthLoading(false)
+    })
+
+    return () => {
+      cancelled = true
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!session || !isSupabaseConfigured || !supabase) {
+      setDailyLog([])
+      return
+    }
 
     let cancelled = false
 
@@ -123,7 +161,52 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [session])
+
+  async function handleSignIn(e: FormEvent) {
+    e.preventDefault()
+    if (!supabase) {
+      setAuthError(
+        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      )
+      return
+    }
+
+    const email = loginEmail.trim()
+    if (!email) {
+      setAuthError('Enter your email to sign in.')
+      return
+    }
+
+    setIsSendingMagicLink(true)
+    setAuthError('')
+    setMagicLinkSent(false)
+
+    const { error: otpError } = await supabase.auth.signInWithOtp({
+      email,
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: window.location.origin,
+      },
+    })
+
+    setIsSendingMagicLink(false)
+
+    if (otpError) {
+      setAuthError(otpError.message)
+      return
+    }
+
+    setMagicLinkSent(true)
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return
+    setError('')
+    await supabase.auth.signOut()
+    setDailyLog([])
+    setSearchResults([])
+  }
 
   async function searchFoods(query: string) {
     const q = query.trim()
@@ -380,15 +463,92 @@ function App() {
     setDailyLog([])
   }
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#000000] text-zinc-500 flex items-center justify-center p-8">
+        <p className="text-sm">Checking session…</p>
+      </div>
+    )
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-[#000000] text-white flex items-center justify-center p-8">
+        <div className="w-full max-w-sm">
+          <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
+            MacroLens
+          </p>
+          <h1 className="text-2xl font-medium tracking-tight text-white mb-8">
+            Sign in
+          </h1>
+
+          {!isSupabaseConfigured && (
+            <div
+              className="mb-6 rounded-lg border border-amber-800/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-200"
+              role="status"
+            >
+              Missing Supabase config. Add{' '}
+              <code className="text-amber-100">VITE_SUPABASE_URL</code> and{' '}
+              <code className="text-amber-100">VITE_SUPABASE_ANON_KEY</code> to{' '}
+              <code className="text-amber-100">.env.local</code>, then restart
+              the dev server.
+            </div>
+          )}
+
+          <form onSubmit={handleSignIn} className="space-y-4">
+            <input
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              placeholder="Email"
+              autoComplete="email"
+              disabled={!isSupabaseConfigured || isSendingMagicLink}
+              className="bg-zinc-900 border border-zinc-800 text-white px-4 py-3 rounded-lg w-full placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+              aria-label="Email"
+            />
+            <button
+              type="submit"
+              disabled={!isSupabaseConfigured || isSendingMagicLink}
+              className="w-full bg-white text-black font-medium px-4 py-3 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSendingMagicLink ? 'Sending…' : 'Sign In'}
+            </button>
+          </form>
+
+          {authError && (
+            <p className="text-red-500 text-sm mt-4" role="alert">
+              {authError}
+            </p>
+          )}
+
+          {magicLinkSent && (
+            <p className="text-zinc-400 text-sm mt-4" role="status">
+              Check your email for the secure login link.
+            </p>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="bg-black text-white h-screen overflow-y-auto p-8 pb-36 max-w-2xl mx-auto">
-      <header className="mb-6">
-        <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
-          MacroLens
-        </p>
-        <h1 className="text-2xl font-medium tracking-tight text-white">
-          Alpha Search
-        </h1>
+      <header className="mb-6 flex items-start justify-between gap-4">
+        <div>
+          <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
+            MacroLens
+          </p>
+          <h1 className="text-2xl font-medium tracking-tight text-white">
+            Alpha Search
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleSignOut()}
+          className="text-xs text-zinc-500 hover:text-white transition-colors mt-1"
+        >
+          Sign Out
+        </button>
       </header>
 
       {!isSupabaseConfigured && (
