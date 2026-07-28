@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Mic, Search } from 'lucide-react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { Camera, Loader2, Mic, Search } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
@@ -520,6 +520,7 @@ function App() {
   const [rawInput, setRawInput] = useState('')
   const [isListening, setIsListening] = useState(false)
   const [isProcessingLLM, setIsProcessingLLM] = useState(false)
+  const [isAnalyzingImage, setIsAnalyzingImage] = useState(false)
   const [parsedWeight, setParsedWeight] = useState(100)
   const [cardWeights, setCardWeights] = useState<Record<string, number>>({})
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
@@ -573,6 +574,7 @@ function App() {
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const dictationBaseRef = useRef('')
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
   const activeMealSlotName = MEAL_SLOT_NAMES[activeMealSlot - 1] ?? 'Meal 1'
 
   const dailyTotals = dailyLog.reduce(
@@ -949,16 +951,32 @@ function App() {
     }
   }
 
-  async function processInput(text: string) {
+  async function processInput(text: string, imageDataUrl?: string) {
     const input = text.trim()
-    if (!input) {
-      setError('Type or dictate a meal first.')
+    if (!input && !imageDataUrl) {
+      setError('Type, dictate, or photograph a meal first.')
       return
     }
 
     setIsProcessingLLM(true)
     setError('')
     setActiveRecipePreview(null)
+
+    const systemContent =
+      'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with: recipeName (string, short meal title), ingredients (array of objects each with name, weight in grams, calories, protein, carbs, fat), and totals (object summing weight, calories, protein, carbs, fat across all ingredients). Use realistic USDA-style estimates. Do not include any other keys or commentary.'
+
+    const userContent = imageDataUrl
+      ? [
+          {
+            type: 'text' as const,
+            text: 'Estimate the food items and gram weights in this image. Return the response in the exact same itemized JSON format as requested previously.',
+          },
+          {
+            type: 'image_url' as const,
+            image_url: { url: imageDataUrl },
+          },
+        ]
+      : input
 
     try {
       const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -973,10 +991,9 @@ function App() {
           messages: [
             {
               role: 'system',
-              content:
-                'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with: recipeName (string, short meal title), ingredients (array of objects each with name, weight in grams, calories, protein, carbs, fat), and totals (object summing weight, calories, protein, carbs, fat across all ingredients). Use realistic USDA-style estimates. Do not include any other keys or commentary.',
+              content: systemContent,
             },
-            { role: 'user', content: input },
+            { role: 'user', content: userContent },
           ],
         }),
       })
@@ -1028,7 +1045,11 @@ function App() {
       }
 
       if (!ingredients.length || draft.totals.weight <= 0) {
-        throw new Error('Could not calculate a valid recipe from that description.')
+        throw new Error(
+          imageDataUrl
+            ? 'Could not estimate a valid recipe from that image.'
+            : 'Could not calculate a valid recipe from that description.',
+        )
       }
 
       setActiveRecipePreview(draft)
@@ -1039,6 +1060,40 @@ function App() {
     } finally {
       setIsProcessingLLM(false)
     }
+  }
+
+  function handleImageSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    // Reset so the same photo can be re-selected later.
+    e.target.value = ''
+    if (!file) return
+
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose an image file.')
+      return
+    }
+
+    setIsAnalyzingImage(true)
+    setError('')
+
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = reader.result
+      if (typeof result !== 'string' || !result.startsWith('data:')) {
+        setIsAnalyzingImage(false)
+        setError('Could not read that image.')
+        return
+      }
+
+      void processInput('', result).finally(() => {
+        setIsAnalyzingImage(false)
+      })
+    }
+    reader.onerror = () => {
+      setIsAnalyzingImage(false)
+      setError('Could not read that image.')
+    }
+    reader.readAsDataURL(file)
   }
 
   function toggleListening() {
@@ -2319,29 +2374,55 @@ function App() {
                 value={rawInput}
                 onChange={(e) => setRawInput(e.target.value)}
                 onKeyDown={handleDropzoneKeyDown}
-                placeholder="Type or dictate meal (e.g., 100g salmon, 200g rice)..."
-                disabled={isProcessingLLM || isSyncingLog}
-                className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-12 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+                placeholder="Type, dictate, or photo a meal..."
+                disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
+                className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-20 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
                 aria-label="Type or dictate meal"
               />
-              <button
-                type="button"
-                onClick={toggleListening}
-                disabled={isProcessingLLM || isSyncingLog}
-                className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors ${
-                  isListening
-                    ? 'text-red-500 animate-pulse'
-                    : 'text-zinc-500 hover:text-white'
-                }`}
-                aria-label={isListening ? 'Stop listening' : 'Start dictation'}
-                aria-pressed={isListening}
-              >
-                <Mic size={18} />
-              </button>
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleImageSelected}
+                  aria-hidden
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
+                  className="p-1 rounded-md text-zinc-500 hover:text-white transition-colors disabled:opacity-50"
+                  aria-label="Photograph or upload meal"
+                >
+                  {isAnalyzingImage ? (
+                    <Loader2 size={18} className="animate-spin text-zinc-300" />
+                  ) : (
+                    <Camera size={18} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
+                  className={`p-1 rounded-md transition-colors disabled:opacity-50 ${
+                    isListening
+                      ? 'text-red-500 animate-pulse'
+                      : 'text-zinc-500 hover:text-white'
+                  }`}
+                  aria-label={isListening ? 'Stop listening' : 'Start dictation'}
+                  aria-pressed={isListening}
+                >
+                  <Mic size={18} />
+                </button>
+              </div>
             </div>
-            {isProcessingLLM && (
+            {(isProcessingLLM || isAnalyzingImage) && (
               <p className="text-zinc-500 text-xs">
-                Calculating recipe with GPT…
+                {isAnalyzingImage
+                  ? 'Analyzing meal photo with GPT…'
+                  : 'Calculating recipe with GPT…'}
               </p>
             )}
           </div>
