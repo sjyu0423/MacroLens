@@ -50,6 +50,12 @@ type LoggedItem = {
   carbs: number
   fat: number
   meal_slot: MealSlotName
+  ingredients?: LoggedIngredient[]
+}
+
+type LoggedIngredient = {
+  name: string
+  weight: number
 }
 
 type CustomMealIngredient = {
@@ -78,6 +84,27 @@ type PastMealBrowseItem = {
 
 function mealSlotNumber(value: unknown): number {
   return MEAL_SLOT_NAMES.indexOf(normalizeMealSlot(value)) + 1
+}
+
+function parseLoggedIngredients(value: unknown): LoggedIngredient[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const items = value
+    .map((raw) => {
+      if (!raw || typeof raw !== 'object') return null
+      const record = raw as { name?: unknown; weight?: unknown }
+      const name = String(record.name ?? '').trim()
+      const weight = Number(record.weight)
+      if (!name || !Number.isFinite(weight)) return null
+      return { name, weight: Number(weight.toFixed(1)) }
+    })
+    .filter((item): item is LoggedIngredient => item !== null)
+  return items.length > 0 ? items : undefined
+}
+
+function formatIngredientSubtitle(ingredients: LoggedIngredient[]): string {
+  return ingredients
+    .map((ing) => `${ing.weight.toFixed(0)}g ${ing.name}`)
+    .join(', ')
 }
 
 type CustomMealDraft = {
@@ -133,6 +160,7 @@ type DailyLogRow = {
   carbs: number | string
   fat: number | string
   meal_slot?: string | number | null
+  ingredients?: unknown
 }
 
 type SpeechRecognitionLike = {
@@ -170,6 +198,7 @@ function mapRowToLoggedItem(row: DailyLogRow): LoggedItem {
     carbs: Number(row.carbs),
     fat: Number(row.fat),
     meal_slot: normalizeMealSlot(row.meal_slot),
+    ingredients: parseLoggedIngredients(row.ingredients),
   }
 }
 
@@ -1000,17 +1029,35 @@ function App() {
     for (const row of rows) {
       const slotNum = mealSlotNumber(row.meal_slot)
       if (slotNum < 1 || slotNum > 6) continue
+      if (!grouped[slotNum]) grouped[slotNum] = []
+
+      const nested = parseLoggedIngredients(row.ingredients)
+      if (nested && nested.length > 0) {
+        const totalWeight = nested.reduce((sum, ing) => sum + ing.weight, 0)
+        const safeTotal = totalWeight > 0 ? totalWeight : 1
+        for (const ing of nested) {
+          const share = ing.weight / safeTotal
+          grouped[slotNum].push({
+            name: ing.name,
+            weight: ing.weight,
+            calories: Number(row.calories) * share,
+            protein: Number(row.protein) * share,
+            carbs: Number(row.carbs) * share,
+            fat: Number(row.fat) * share,
+          })
+        }
+        continue
+      }
+
       // Strip id, created_at, and meal_slot — keep only food macros for preview/logging.
-      const cleaned: PastMealBrowseItem = {
+      grouped[slotNum].push({
         name: row.name,
         weight: Number(row.weight),
         calories: Number(row.calories),
         protein: Number(row.protein),
         carbs: Number(row.carbs),
         fat: Number(row.fat),
-      }
-      if (!grouped[slotNum]) grouped[slotNum] = []
-      grouped[slotNum].push(cleaned)
+      })
     }
 
     if (Object.keys(grouped).length === 0) {
@@ -1046,8 +1093,11 @@ function App() {
       baseFat: entry.fat,
     }))
 
+    const recipeName =
+      ingredients.map((ing) => ing.name).join(', ') || `Meal ${slotNumber}`
+
     setActiveRecipePreview({
-      recipeName: `Copied Meal ${slotNumber} · ${copyPastDate}`,
+      recipeName,
       ingredients,
       totals: sumRecipeTotals(ingredients),
     })
@@ -1065,9 +1115,16 @@ function App() {
       return
     }
 
-    const { recipeName, totals } = activeRecipePreview
-    const payload = {
-      name: recipeName,
+    const { recipeName, totals, ingredients } = activeRecipePreview
+    const ingredientsForLog: LoggedIngredient[] = ingredients.map((ing) => ({
+      name: ing.name,
+      weight: Number(ing.weight.toFixed(1)),
+    }))
+    const joinedNames = ingredientsForLog.map((ing) => ing.name).join(', ')
+    // Keep AI/original recipe titles; fall back to ingredient list for copied meals.
+    const displayName = recipeName.trim() || joinedNames || 'Custom meal'
+    const basePayload = {
+      name: displayName,
       weight: Number(totals.weight.toFixed(1)),
       calories: Number(totals.calories.toFixed(1)),
       protein: Number(totals.protein.toFixed(1)),
@@ -1080,11 +1137,26 @@ function App() {
     setIsSyncingLog(true)
     setError('')
 
-    const { data, error: insertError } = await supabase
+    let data: DailyLogRow | null = null
+    let insertError: { message: string } | null = null
+
+    const withIngredients = await supabase
       .from('daily_logs')
-      .insert(payload)
+      .insert({ ...basePayload, ingredients: ingredientsForLog })
       .select()
       .single()
+
+    if (withIngredients.error) {
+      const fallback = await supabase
+        .from('daily_logs')
+        .insert(basePayload)
+        .select()
+        .single()
+      data = (fallback.data as DailyLogRow | null) ?? null
+      insertError = fallback.error
+    } else {
+      data = (withIngredients.data as DailyLogRow | null) ?? null
+    }
 
     setIsSyncingLog(false)
 
@@ -1093,7 +1165,11 @@ function App() {
       return
     }
 
-    const loggedMeal = mapRowToLoggedItem(data as DailyLogRow)
+    const loggedMeal: LoggedItem = {
+      ...mapRowToLoggedItem(data),
+      name: displayName,
+      ingredients: ingredientsForLog.length > 0 ? ingredientsForLog : undefined,
+    }
     setDailyLog((prev) => [loggedMeal, ...prev])
     setExpandedMeals((prev) => ({ ...prev, [activeMealSlotName]: true }))
     setActiveRecipePreview(null)
@@ -1530,6 +1606,12 @@ function App() {
                               <p className="text-sm text-white truncate">
                                 {entry.name}
                               </p>
+                              {entry.ingredients &&
+                                entry.ingredients.length > 0 && (
+                                  <p className="text-zinc-500 text-xs truncate mt-0.5">
+                                    {formatIngredientSubtitle(entry.ingredients)}
+                                  </p>
+                                )}
                               <p className="text-xs text-zinc-500">
                                 {entry.weight}g · {entry.calories.toFixed(1)} kcal
                                 ·{' '}
