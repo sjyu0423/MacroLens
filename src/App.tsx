@@ -169,8 +169,15 @@ type SpeechRecognitionLike = {
   lang: string
   start: () => void
   stop: () => void
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-  onerror: (() => void) | null
+  onresult:
+    | ((event: {
+        resultIndex: number
+        results: ArrayLike<
+          ArrayLike<{ transcript: string }> & { isFinal?: boolean }
+        >
+      }) => void)
+    | null
+  onerror: ((event?: { error?: string }) => void) | null
   onend: (() => void) | null
 }
 
@@ -417,6 +424,7 @@ function App() {
   })
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const dictationBaseRef = useRef('')
   const activeMealSlotName = MEAL_SLOT_NAMES[activeMealSlot - 1] ?? 'Meal 1'
 
   const dailyTotals = dailyLog.reduce(
@@ -836,21 +844,48 @@ function App() {
     }
 
     const recognition = new SpeechRecognitionCtor()
-    recognition.continuous = false
-    recognition.interimResults = false
+    recognition.continuous = true
+    recognition.interimResults = true
     recognition.lang = 'en-US'
+
+    // Preserve any text already in the AI meal input, then append live speech.
+    dictationBaseRef.current = rawInput.trim()
+
     recognition.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript?.trim()
-      if (transcript) {
-        setRawInput(transcript)
-        void processInput(transcript)
+      let spoken = ''
+      for (let i = 0; i < event.results.length; i++) {
+        spoken += event.results[i]?.[0]?.transcript ?? ''
+      }
+      spoken = spoken.trim()
+      if (!spoken) return
+
+      const base = dictationBaseRef.current
+      setRawInput(base ? `${base} ${spoken}` : spoken)
+    }
+
+    recognition.onerror = (event) => {
+      setIsListening(false)
+      recognitionRef.current = null
+      if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+        setError('Microphone access was denied. Allow mic permissions and try again.')
       }
     }
-    recognition.onerror = () => setIsListening(false)
-    recognition.onend = () => setIsListening(false)
+
+    recognition.onend = () => {
+      setIsListening(false)
+      recognitionRef.current = null
+    }
+
     recognitionRef.current = recognition
-    recognition.start()
-    setIsListening(true)
+    try {
+      recognition.start()
+      setIsListening(true)
+      setError('')
+    } catch {
+      setIsListening(false)
+      recognitionRef.current = null
+      setError('Could not start voice dictation. Please try again.')
+    }
   }
 
   function handleSearchSubmit(e: FormEvent) {
@@ -2111,7 +2146,7 @@ function App() {
                 disabled={isProcessingLLM || isSyncingLog}
                 className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors ${
                   isListening
-                    ? 'animate-pulse text-cyan-400'
+                    ? 'text-red-500 animate-pulse'
                     : 'text-zinc-500 hover:text-white'
                 }`}
                 aria-label={isListening ? 'Stop listening' : 'Start dictation'}
