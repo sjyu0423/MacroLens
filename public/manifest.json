@@ -1,0 +1,18 @@
+{
+  "name": "MacroLens",
+  "short_name": "MacroLens",
+  "description": "Track daily macros with precision.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

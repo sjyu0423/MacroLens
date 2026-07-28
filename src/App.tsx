@@ -223,14 +223,50 @@ function sumLoggedTotals(items: LoggedItem[]) {
 
 const TARGETS_STORAGE_KEY = 'macrolens-macro-targets'
 
-const DEFAULT_TARGETS = {
-  targetCalories: 2500,
-  targetProtein: 200,
-  targetCarbs: 250,
-  targetFat: 70,
+type DailyTargets = {
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
 }
 
-type MacroTargets = typeof DEFAULT_TARGETS
+const DEFAULT_DAILY_TARGETS: DailyTargets = {
+  calories: 2500,
+  protein: 200,
+  carbs: 250,
+  fat: 70,
+}
+
+function normalizeDailyTargets(raw: Partial<DailyTargets> | null | undefined): DailyTargets {
+  return {
+    calories: Number(raw?.calories) || DEFAULT_DAILY_TARGETS.calories,
+    protein: Number(raw?.protein) || DEFAULT_DAILY_TARGETS.protein,
+    carbs: Number(raw?.carbs) || DEFAULT_DAILY_TARGETS.carbs,
+    fat: Number(raw?.fat) || DEFAULT_DAILY_TARGETS.fat,
+  }
+}
+
+function loadTargetsFromStorage(): DailyTargets {
+  try {
+    const raw = localStorage.getItem(TARGETS_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_DAILY_TARGETS }
+    const parsed = JSON.parse(raw) as Partial<DailyTargets> & {
+      targetCalories?: number
+      targetProtein?: number
+      targetCarbs?: number
+      targetFat?: number
+    }
+    // Support legacy localStorage keys from earlier builds.
+    return normalizeDailyTargets({
+      calories: parsed.calories ?? parsed.targetCalories,
+      protein: parsed.protein ?? parsed.targetProtein,
+      carbs: parsed.carbs ?? parsed.targetCarbs,
+      fat: parsed.fat ?? parsed.targetFat,
+    })
+  } catch {
+    return { ...DEFAULT_DAILY_TARGETS }
+  }
+}
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear()
@@ -288,20 +324,129 @@ function localNoonISO(dateStr: string): string {
   return new Date(y, m - 1, d, 12, 0, 0, 0).toISOString()
 }
 
-function loadTargets(): MacroTargets {
-  try {
-    const raw = localStorage.getItem(TARGETS_STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_TARGETS }
-    const parsed = JSON.parse(raw) as Partial<MacroTargets>
-    return {
-      targetCalories: Number(parsed.targetCalories) || DEFAULT_TARGETS.targetCalories,
-      targetProtein: Number(parsed.targetProtein) || DEFAULT_TARGETS.targetProtein,
-      targetCarbs: Number(parsed.targetCarbs) || DEFAULT_TARGETS.targetCarbs,
-      targetFat: Number(parsed.targetFat) || DEFAULT_TARGETS.targetFat,
-    }
-  } catch {
-    return { ...DEFAULT_TARGETS }
-  }
+function TargetSettingsModal({
+  draft,
+  isSaving,
+  error,
+  onChange,
+  onClose,
+  onSave,
+}: {
+  draft: DailyTargets
+  isSaving: boolean
+  error: string
+  onChange: (next: DailyTargets) => void
+  onClose: () => void
+  onSave: () => void
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="target-settings-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-xl p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h2
+            id="target-settings-title"
+            className="text-sm font-medium tracking-wide text-zinc-200"
+          >
+            Daily Targets
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs text-zinc-500 hover:text-white transition-colors"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <label className="text-xs text-zinc-500">
+            Calories
+            <input
+              type="number"
+              min={1}
+              value={draft.calories}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  calories: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="mt-1 w-full bg-zinc-950 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+            />
+          </label>
+          <label className="text-xs text-blue-400">
+            Protein (g)
+            <input
+              type="number"
+              min={1}
+              value={draft.protein}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  protein: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="mt-1 w-full bg-zinc-950 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+            />
+          </label>
+          <label className="text-xs text-green-400">
+            Carbs (g)
+            <input
+              type="number"
+              min={1}
+              value={draft.carbs}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  carbs: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="mt-1 w-full bg-zinc-950 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+            />
+          </label>
+          <label className="text-xs text-yellow-400">
+            Fat (g)
+            <input
+              type="number"
+              min={1}
+              value={draft.fat}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  fat: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="mt-1 w-full bg-zinc-950 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+            />
+          </label>
+        </div>
+
+        {error && (
+          <p className="text-xs text-red-400 mb-3" role="alert">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={isSaving}
+          className="w-full bg-white text-black font-medium px-4 py-2.5 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
+        >
+          {isSaving ? 'Saving…' : 'Save Targets'}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function MacroProgressRow({
@@ -380,12 +525,15 @@ function App() {
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
   const [isSyncingLog, setIsSyncingLog] = useState(false)
   const [selectedDate, setSelectedDate] = useState(() => todayLocalDate())
-  const [targetCalories, setTargetCalories] = useState(DEFAULT_TARGETS.targetCalories)
-  const [targetProtein, setTargetProtein] = useState(DEFAULT_TARGETS.targetProtein)
-  const [targetCarbs, setTargetCarbs] = useState(DEFAULT_TARGETS.targetCarbs)
-  const [targetFat, setTargetFat] = useState(DEFAULT_TARGETS.targetFat)
+  const [dailyTargets, setDailyTargets] = useState<DailyTargets>({
+    ...DEFAULT_DAILY_TARGETS,
+  })
+  const [targetDraft, setTargetDraft] = useState<DailyTargets>({
+    ...DEFAULT_DAILY_TARGETS,
+  })
   const [showEditTargets, setShowEditTargets] = useState(false)
-  const [targetsHydrated, setTargetsHydrated] = useState(false)
+  const [isSavingTargets, setIsSavingTargets] = useState(false)
+  const [targetsError, setTargetsError] = useState('')
   const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
   const [currentView, setCurrentView] = useState<'dashboard' | 'add_food'>(
@@ -456,7 +604,7 @@ function App() {
 
   const weeklyCalorieMax = Math.max(
     ...weeklyDaySummaries.map((day) => day.calories),
-    targetCalories,
+    dailyTargets.calories,
     1,
   )
 
@@ -474,32 +622,48 @@ function App() {
   )
 
   useEffect(() => {
-    const saved = loadTargets()
-    setTargetCalories(saved.targetCalories)
-    setTargetProtein(saved.targetProtein)
-    setTargetCarbs(saved.targetCarbs)
-    setTargetFat(saved.targetFat)
-    setTargetsHydrated(true)
+    const saved = loadTargetsFromStorage()
+    setDailyTargets(saved)
+    setTargetDraft(saved)
   }, [])
 
   useEffect(() => {
-    if (!targetsHydrated) return
-    localStorage.setItem(
-      TARGETS_STORAGE_KEY,
-      JSON.stringify({
-        targetCalories,
-        targetProtein,
-        targetCarbs,
-        targetFat,
-      }),
-    )
-  }, [
-    targetCalories,
-    targetProtein,
-    targetCarbs,
-    targetFat,
-    targetsHydrated,
-  ])
+    localStorage.setItem(TARGETS_STORAGE_KEY, JSON.stringify(dailyTargets))
+  }, [dailyTargets])
+
+  useEffect(() => {
+    if (!session || !isSupabaseConfigured || !supabase) return
+
+    let cancelled = false
+
+    async function fetchUserTargets() {
+      const { data, error: fetchError } = await supabase!
+        .from('user_targets')
+        .select('calories, protein, carbs, fat')
+        .limit(1)
+        .maybeSingle()
+
+      if (cancelled) return
+
+      if (fetchError) {
+        // Keep local defaults / cached targets if the table isn't ready yet.
+        console.warn('Failed to fetch user_targets:', fetchError.message)
+        return
+      }
+
+      if (data) {
+        const next = normalizeDailyTargets(data as Partial<DailyTargets>)
+        setDailyTargets(next)
+        setTargetDraft(next)
+      }
+    }
+
+    void fetchUserTargets()
+
+    return () => {
+      cancelled = true
+    }
+  }, [session])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -686,6 +850,65 @@ function App() {
     await supabase.auth.signOut()
     setDailyLog([])
     setSearchResults([])
+  }
+
+  function openTargetSettings() {
+    setTargetDraft(dailyTargets)
+    setTargetsError('')
+    setShowEditTargets(true)
+  }
+
+  async function saveDailyTargets() {
+    const next = normalizeDailyTargets(targetDraft)
+    setIsSavingTargets(true)
+    setTargetsError('')
+
+    if (!isSupabaseConfigured || !supabase || !session?.user?.id) {
+      setDailyTargets(next)
+      setIsSavingTargets(false)
+      setShowEditTargets(false)
+      return
+    }
+
+    const userId = session.user.id
+    const payload = {
+      calories: next.calories,
+      protein: next.protein,
+      carbs: next.carbs,
+      fat: next.fat,
+    }
+
+    const { data: existing, error: lookupError } = await supabase
+      .from('user_targets')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle()
+
+    if (lookupError) {
+      setIsSavingTargets(false)
+      setTargetsError(`Failed to save targets: ${lookupError.message}`)
+      return
+    }
+
+    const { error: writeError } = existing?.id
+      ? await supabase
+          .from('user_targets')
+          .update(payload)
+          .eq('id', existing.id)
+      : await supabase.from('user_targets').insert({
+          ...payload,
+          user_id: userId,
+        })
+
+    setIsSavingTargets(false)
+
+    if (writeError) {
+      setTargetsError(`Failed to save targets: ${writeError.message}`)
+      return
+    }
+
+    setDailyTargets(next)
+    setShowEditTargets(false)
   }
 
   async function searchFoods(query: string) {
@@ -1341,6 +1564,20 @@ function App() {
         currentView === 'add_food' ? 'pb-64' : 'pb-8'
       }`}
     >
+      {showEditTargets && (
+        <TargetSettingsModal
+          draft={targetDraft}
+          isSaving={isSavingTargets}
+          error={targetsError}
+          onChange={setTargetDraft}
+          onClose={() => {
+            setShowEditTargets(false)
+            setTargetsError('')
+          }}
+          onSave={() => void saveDailyTargets()}
+        />
+      )}
+
       <header className="mb-6 flex items-center justify-between gap-4">
         <p className="text-xs tracking-[0.2em] uppercase text-zinc-500">
           MacroLens
@@ -1457,10 +1694,10 @@ function App() {
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowEditTargets((open) => !open)}
+                  onClick={openTargetSettings}
                   className="text-xs text-zinc-500 hover:text-white transition-colors"
                 >
-                  {showEditTargets ? 'Done' : 'Edit Targets'}
+                  Edit Targets
                 </button>
                 {dashboardMode === 'daily' && (
                   <button
@@ -1475,59 +1712,6 @@ function App() {
               </div>
             </div>
 
-            {showEditTargets && (
-              <div className="mb-4 grid grid-cols-2 gap-3 border border-zinc-800 rounded-lg p-3 bg-zinc-950">
-                <label className="text-xs text-zinc-500">
-                  Calories
-                  <input
-                    type="number"
-                    min={1}
-                    value={targetCalories}
-                    onChange={(e) =>
-                      setTargetCalories(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                  />
-                </label>
-                <label className="text-xs text-blue-400">
-                  Protein (g)
-                  <input
-                    type="number"
-                    min={1}
-                    value={targetProtein}
-                    onChange={(e) =>
-                      setTargetProtein(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                  />
-                </label>
-                <label className="text-xs text-green-400">
-                  Carbs (g)
-                  <input
-                    type="number"
-                    min={1}
-                    value={targetCarbs}
-                    onChange={(e) =>
-                      setTargetCarbs(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                  />
-                </label>
-                <label className="text-xs text-yellow-400">
-                  Fat (g)
-                  <input
-                    type="number"
-                    min={1}
-                    value={targetFat}
-                    onChange={(e) =>
-                      setTargetFat(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                  />
-                </label>
-              </div>
-            )}
-
             {dashboardMode === 'weekly' && (
               <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-3">
                 7-Day Averages
@@ -1538,7 +1722,7 @@ function App() {
               <MacroProgressRow
                 label="Calories"
                 actual={progressTotals.calories}
-                target={targetCalories}
+                target={dailyTargets.calories}
                 unit=""
                 barClass="bg-zinc-200"
                 labelClass="text-zinc-400"
@@ -1546,7 +1730,7 @@ function App() {
               <MacroProgressRow
                 label="Protein"
                 actual={progressTotals.protein}
-                target={targetProtein}
+                target={dailyTargets.protein}
                 unit="g"
                 barClass="bg-blue-400"
                 labelClass="text-blue-400"
@@ -1554,7 +1738,7 @@ function App() {
               <MacroProgressRow
                 label="Carbs"
                 actual={progressTotals.carbs}
-                target={targetCarbs}
+                target={dailyTargets.carbs}
                 unit="g"
                 barClass="bg-green-400"
                 labelClass="text-green-400"
@@ -1562,7 +1746,7 @@ function App() {
               <MacroProgressRow
                 label="Fat"
                 actual={progressTotals.fat}
-                target={targetFat}
+                target={dailyTargets.fat}
                 unit="g"
                 barClass="bg-yellow-400"
                 labelClass="text-yellow-400"
@@ -1692,7 +1876,7 @@ function App() {
                       (day.calories / weeklyCalorieMax) * 100,
                       day.calories > 0 ? 4 : 0,
                     )
-                    const overTarget = day.calories > targetCalories
+                    const overTarget = day.calories > dailyTargets.calories
                     const weekday = parseLocalDate(day.date).toLocaleDateString(
                       undefined,
                       { weekday: 'short' },
