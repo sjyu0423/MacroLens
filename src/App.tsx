@@ -637,19 +637,20 @@ function App() {
 
     fetch('https://beta.ourmanna.com/api/v1/get?format=json&order=daily')
       .then((res) => {
-        if (!res.ok) throw new Error(`Verse fetch failed (${res.status})`)
+        if (!res.ok) throw new Error('API failed')
         return res.json()
       })
-      .then((payload) => {
+      .then((data) => {
         if (cancelled) return
-        const details = payload?.data?.verse?.details
-        const text = String(details?.text ?? '').trim()
-        const reference = String(details?.reference ?? '').trim()
-        if (text) setVerseText(text)
-        if (reference) setVerseReference(reference)
+        setVerseText(data.verse.details.text)
+        setVerseReference(data.verse.details.reference)
       })
-      .catch(() => {
-        // Silently fail — verse is decorative and should never break the app.
+      .catch((err) => {
+        console.error('Verse fetch error:', err)
+        if (cancelled) return
+        // Fallback verse so the UI never appears broken
+        setVerseText('I can do all things through Christ who strengthens me.')
+        setVerseReference('Philippians 4:13')
       })
       .finally(() => {
         if (!cancelled) setIsFetchingVerse(false)
@@ -1645,11 +1646,39 @@ function App() {
   }
 
   return (
-    <div
-      className={`bg-black text-white h-screen overflow-y-auto p-8 max-w-2xl mx-auto ${
-        currentView === 'add_food' ? 'pb-64' : 'pb-8'
-      }`}
-    >
+    <>
+      {currentView === 'dashboard' && (
+        <div className="hidden xl:flex flex-col fixed left-8 top-32 max-w-xs p-6 bg-zinc-900/30 rounded-xl border border-zinc-800/50 z-20">
+          <p className="text-lg font-semibold text-zinc-200 mb-3">
+            Jesus loves you.
+          </p>
+          {isFetchingVerse ? (
+            <div className="space-y-2" aria-hidden>
+              <div className="h-3 w-full rounded bg-zinc-800/80 animate-pulse" />
+              <div className="h-3 w-5/6 rounded bg-zinc-800/60 animate-pulse" />
+              <div className="h-3 w-2/3 rounded bg-zinc-800/50 animate-pulse" />
+              <div className="h-3 w-20 rounded bg-zinc-800/40 animate-pulse mt-2" />
+            </div>
+          ) : (
+            <>
+              <p className="text-sm text-zinc-400 italic leading-relaxed">
+                “{verseText}”
+              </p>
+              {verseReference ? (
+                <p className="text-xs font-medium text-blue-400 mt-2">
+                  {verseReference}
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+      )}
+
+      <div
+        className={`bg-black text-white h-screen overflow-y-auto p-8 max-w-2xl mx-auto ${
+          currentView === 'add_food' ? 'pb-64' : 'pb-8'
+        }`}
+      >
       {showEditTargets && (
         <TargetSettingsModal
           draft={targetDraft}
@@ -1681,29 +1710,6 @@ function App() {
           Sign Out
         </button>
       </header>
-
-      {currentView === 'dashboard' && (
-        <div className="mb-6 max-w-md">
-          <p className="text-sm font-medium text-zinc-300">Jesus loves you.</p>
-          {isFetchingVerse ? (
-            <div className="mt-2 space-y-2" aria-hidden>
-              <div className="h-3 w-full rounded bg-zinc-800/80 animate-pulse" />
-              <div className="h-3 w-4/5 rounded bg-zinc-800/60 animate-pulse" />
-              <div className="h-3 w-24 rounded bg-zinc-800/40 animate-pulse" />
-            </div>
-          ) : verseText ? (
-            <p className="text-xs text-zinc-500 italic mt-1">
-              “{verseText}”
-              {verseReference ? (
-                <span className="not-italic text-zinc-600">
-                  {' '}
-                  — {verseReference}
-                </span>
-              ) : null}
-            </p>
-          ) : null}
-        </div>
-      )}
 
       {!isSupabaseConfigured && (
         <div
@@ -2488,6 +2494,7 @@ function App() {
         </>
       )}
     </div>
+    </>
   )
 }
 
