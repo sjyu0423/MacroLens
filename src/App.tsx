@@ -186,6 +186,74 @@ function loadTargets(): MacroTargets {
   }
 }
 
+const SAVED_MEALS_STORAGE_KEY = 'macrolens-saved-meals'
+const MEAL_SLOT_LABELS = [
+  'Breakfast',
+  'Lunch',
+  'Snack',
+  'Dinner',
+  'Post-workout',
+  'Evening',
+] as const
+
+type MealSlot = 1 | 2 | 3 | 4 | 5 | 6
+
+type SavedMeal = {
+  slot: MealSlot
+  name: string
+  ingredients: CustomMealIngredient[]
+}
+
+function emptySavedMeals(): Record<MealSlot, SavedMeal | null> {
+  return { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null }
+}
+
+function loadSavedMeals(): Record<MealSlot, SavedMeal | null> {
+  try {
+    const raw = localStorage.getItem(SAVED_MEALS_STORAGE_KEY)
+    if (!raw) return emptySavedMeals()
+    const parsed = JSON.parse(raw) as Partial<Record<string, SavedMeal | null>>
+    const next = emptySavedMeals()
+    for (const slot of [1, 2, 3, 4, 5, 6] as MealSlot[]) {
+      const meal = parsed[String(slot)] ?? parsed[slot as unknown as string]
+      if (
+        meal &&
+        typeof meal === 'object' &&
+        Array.isArray(meal.ingredients) &&
+        meal.ingredients.length > 0
+      ) {
+        next[slot] = {
+          slot,
+          name:
+            String(meal.name ?? `Meal ${slot}`).trim() || `Meal ${slot}`,
+          ingredients: meal.ingredients.map((ing) => ({
+            name: String(ing.name ?? 'Ingredient').trim() || 'Ingredient',
+            weight: Number(ing.weight) || 0,
+            calories: Number(ing.calories) || 0,
+            protein: Number(ing.protein) || 0,
+            carbs: Number(ing.carbs) || 0,
+            fat: Number(ing.fat) || 0,
+            baseWeight: Number(ing.baseWeight) || Number(ing.weight) || 1,
+            baseCalories: Number(ing.baseCalories) || Number(ing.calories) || 0,
+            baseProtein: Number(ing.baseProtein) || Number(ing.protein) || 0,
+            baseCarbs: Number(ing.baseCarbs) || Number(ing.carbs) || 0,
+            baseFat: Number(ing.baseFat) || Number(ing.fat) || 0,
+          })),
+        }
+      }
+    }
+    return next
+  } catch {
+    return emptySavedMeals()
+  }
+}
+
+function defaultMealName(slot: MealSlot, recipeName?: string): string {
+  const label = MEAL_SLOT_LABELS[slot - 1]
+  if (recipeName?.trim()) return `Meal ${slot}: ${recipeName.trim()}`
+  return `Meal ${slot}: ${label}`
+}
+
 function MacroProgressRow({
   label,
   actual,
@@ -270,6 +338,10 @@ function App() {
   const [targetsHydrated, setTargetsHydrated] = useState(false)
   const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
+  const [savedMeals, setSavedMeals] = useState<Record<MealSlot, SavedMeal | null>>(
+    () => emptySavedMeals(),
+  )
+  const [savedMealsHydrated, setSavedMealsHydrated] = useState(false)
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -290,6 +362,8 @@ function App() {
     setTargetCarbs(saved.targetCarbs)
     setTargetFat(saved.targetFat)
     setTargetsHydrated(true)
+    setSavedMeals(loadSavedMeals())
+    setSavedMealsHydrated(true)
   }, [])
 
   useEffect(() => {
@@ -310,6 +384,11 @@ function App() {
     targetFat,
     targetsHydrated,
   ])
+
+  useEffect(() => {
+    if (!savedMealsHydrated) return
+    localStorage.setItem(SAVED_MEALS_STORAGE_KEY, JSON.stringify(savedMeals))
+  }, [savedMeals, savedMealsHydrated])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -683,6 +762,47 @@ function App() {
         totals: sumRecipeTotals(ingredients),
       }
     })
+  }
+
+  function savePreviewToSlot(slot: MealSlot) {
+    if (!activeRecipePreview || activeRecipePreview.ingredients.length === 0) {
+      setError('Nothing to save. Generate a recipe preview first.')
+      return
+    }
+
+    const meal: SavedMeal = {
+      slot,
+      name: defaultMealName(slot, activeRecipePreview.recipeName),
+      ingredients: activeRecipePreview.ingredients.map((ing) => ({
+        name: ing.name,
+        weight: ing.weight,
+        calories: ing.calories,
+        protein: ing.protein,
+        carbs: ing.carbs,
+        fat: ing.fat,
+        baseWeight: ing.weight > 0 ? ing.weight : 1,
+        baseCalories: ing.calories,
+        baseProtein: ing.protein,
+        baseCarbs: ing.carbs,
+        baseFat: ing.fat,
+      })),
+    }
+
+    setSavedMeals((prev) => ({ ...prev, [slot]: meal }))
+    setError('')
+  }
+
+  function loadSavedMealToPreview(slot: MealSlot) {
+    const meal = savedMeals[slot]
+    if (!meal) return
+
+    const ingredients = meal.ingredients.map((ing) => ({ ...ing }))
+    setActiveRecipePreview({
+      recipeName: meal.name,
+      ingredients,
+      totals: sumRecipeTotals(ingredients),
+    })
+    setError('')
   }
 
   async function confirmCustomFood() {
@@ -1297,7 +1417,7 @@ function App() {
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
                 onClick={cancelCustomFoodPreview}
@@ -1306,6 +1426,32 @@ function App() {
               >
                 Cancel
               </button>
+              <label className="flex-1 relative">
+                <span className="sr-only">Save to slot</span>
+                <select
+                  defaultValue=""
+                  disabled={isSyncingLog}
+                  onChange={(e) => {
+                    const value = Number(e.target.value)
+                    if (value >= 1 && value <= 6) {
+                      savePreviewToSlot(value as MealSlot)
+                    }
+                    e.target.value = ''
+                  }}
+                  className="w-full appearance-none border border-zinc-700 bg-zinc-900 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50 focus:outline-none focus:border-zinc-500"
+                  aria-label="Save to meal slot"
+                >
+                  <option value="" disabled>
+                    Save to Slot…
+                  </option>
+                  {([1, 2, 3, 4, 5, 6] as MealSlot[]).map((slot) => (
+                    <option key={slot} value={slot}>
+                      Meal {slot}
+                      {savedMeals[slot] ? ' (replace)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
                 onClick={() => void confirmCustomFood()}
@@ -1317,6 +1463,29 @@ function App() {
             </div>
           </div>
         )}
+
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {([1, 2, 3, 4, 5, 6] as MealSlot[]).map((slot) => {
+            const meal = savedMeals[slot]
+            const filled = Boolean(meal)
+            return (
+              <button
+                key={slot}
+                type="button"
+                disabled={!filled || isProcessingLLM || isSyncingLog}
+                onClick={() => loadSavedMealToPreview(slot)}
+                title={meal?.name ?? `Meal ${slot} empty`}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-xs border transition-colors ${
+                  filled
+                    ? 'border-zinc-600 bg-zinc-900 text-zinc-200 hover:border-zinc-400 hover:text-white'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-600 cursor-not-allowed'
+                }`}
+              >
+                Meal {slot}
+              </button>
+            )
+          })}
+        </div>
 
         <div className="relative flex items-center gap-2">
           <input
