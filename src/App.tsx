@@ -518,9 +518,12 @@ function App() {
   const [error, setError] = useState('')
 
   const [rawInput, setRawInput] = useState('')
+  const [selectedImageBase64, setSelectedImageBase64] = useState<string | null>(
+    null,
+  )
   const [isListening, setIsListening] = useState(false)
   const [isProcessingLLM, setIsProcessingLLM] = useState(false)
-  const [isAnalyzingImage, setIsAnalyzingImage] = useState(false)
+  const [isReadingImage, setIsReadingImage] = useState(false)
   const [parsedWeight, setParsedWeight] = useState(100)
   const [cardWeights, setCardWeights] = useState<Record<string, number>>({})
   const [dailyLog, setDailyLog] = useState<LoggedItem[]>([])
@@ -985,9 +988,12 @@ function App() {
     }
   }
 
-  async function processInput(text: string, imageDataUrl?: string) {
-    const input = text.trim()
-    if (!input && !imageDataUrl) {
+  async function processInput(text?: string, imageDataUrl?: string | null) {
+    const input = (text ?? rawInput).trim()
+    const image =
+      imageDataUrl !== undefined ? imageDataUrl : selectedImageBase64
+
+    if (!input && !image) {
       setError('Type, dictate, or photograph a meal first.')
       return
     }
@@ -999,18 +1005,32 @@ function App() {
     const systemContent =
       'You are a precise sports nutritionist. Estimate nutrition for home-cooked meals and ingredient lists. Return strictly a JSON object with: recipeName (string, short meal title), ingredients (array of objects each with name, weight in grams, calories, protein, carbs, fat), and totals (object summing weight, calories, protein, carbs, fat across all ingredients). Use realistic USDA-style estimates. Do not include any other keys or commentary.'
 
-    const userContent = imageDataUrl
-      ? [
-          {
-            type: 'text' as const,
-            text: 'Estimate the food items and gram weights in this image. Return the response in the exact same itemized JSON format as requested previously.',
-          },
-          {
-            type: 'image_url' as const,
-            image_url: { url: imageDataUrl },
-          },
-        ]
-      : input
+    let userContent: string | Array<{ type: string; text?: string; image_url?: { url: string } }>
+    if (image && input) {
+      userContent = [
+        {
+          type: 'text',
+          text: `Here is context about the image from the user: ${input}. Use this to create a high-precision estimation. Return the same itemized JSON format.`,
+        },
+        {
+          type: 'image_url',
+          image_url: { url: image },
+        },
+      ]
+    } else if (image) {
+      userContent = [
+        {
+          type: 'text',
+          text: 'Estimate the food items and gram weights in this image. Return the response in the exact same itemized JSON format as requested previously.',
+        },
+        {
+          type: 'image_url',
+          image_url: { url: image },
+        },
+      ]
+    } else {
+      userContent = input
+    }
 
     try {
       const response = await fetch('/api/parseFood', {
@@ -1077,13 +1097,15 @@ function App() {
 
       if (!ingredients.length || draft.totals.weight <= 0) {
         throw new Error(
-          imageDataUrl
-            ? 'Could not estimate a valid recipe from that image.'
+          image
+            ? 'Could not estimate a valid recipe from that meal.'
             : 'Could not calculate a valid recipe from that description.',
         )
       }
 
       setActiveRecipePreview(draft)
+      setRawInput('')
+      setSelectedImageBase64(null)
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'LLM processing failed.'
@@ -1104,27 +1126,30 @@ function App() {
       return
     }
 
-    setIsAnalyzingImage(true)
+    setIsReadingImage(true)
     setError('')
 
     const reader = new FileReader()
     reader.onload = () => {
       const result = reader.result
       if (typeof result !== 'string' || !result.startsWith('data:')) {
-        setIsAnalyzingImage(false)
+        setIsReadingImage(false)
         setError('Could not read that image.')
         return
       }
 
-      void processInput('', result).finally(() => {
-        setIsAnalyzingImage(false)
-      })
+      setSelectedImageBase64(result)
+      setIsReadingImage(false)
     }
     reader.onerror = () => {
-      setIsAnalyzingImage(false)
+      setIsReadingImage(false)
       setError('Could not read that image.')
     }
     reader.readAsDataURL(file)
+  }
+
+  function clearSelectedImage() {
+    setSelectedImageBase64(null)
   }
 
   function toggleListening() {
@@ -1214,7 +1239,7 @@ function App() {
   function handleDropzoneKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault()
-      void processInput(rawInput)
+      void processInput()
     }
   }
 
@@ -1313,6 +1338,7 @@ function App() {
     setSearchResults([])
     setSearchQuery('')
     setRawInput('')
+    setSelectedImageBase64(null)
   }
 
   function backToDashboard() {
@@ -1325,6 +1351,7 @@ function App() {
     setSearchResults([])
     setSearchQuery('')
     setRawInput('')
+    setSelectedImageBase64(null)
     setError('')
     setCopyPastError('')
     setShowCopyPastMeal(false)
@@ -2432,63 +2459,96 @@ function App() {
               </div>
             )}
 
-            <div className="relative flex items-center gap-2">
-              <input
-                type="text"
-                value={rawInput}
-                onChange={(e) => setRawInput(e.target.value)}
-                onKeyDown={handleDropzoneKeyDown}
-                placeholder="Type, dictate, or photo a meal..."
-                disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
-                className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-20 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
-                aria-label="Type or dictate meal"
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+            <div className="space-y-2">
+              <div className="relative flex items-center gap-2">
                 <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={handleImageSelected}
-                  aria-hidden
+                  type="text"
+                  value={rawInput}
+                  onChange={(e) => setRawInput(e.target.value)}
+                  onKeyDown={handleDropzoneKeyDown}
+                  placeholder="Type context, dictate, and/or attach a photo…"
+                  disabled={isProcessingLLM || isReadingImage || isSyncingLog}
+                  className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-20 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+                  aria-label="Type or dictate meal"
                 />
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
-                  className="p-1 rounded-md text-zinc-500 hover:text-white transition-colors disabled:opacity-50"
-                  aria-label="Photograph or upload meal"
-                >
-                  {isAnalyzingImage ? (
-                    <Loader2 size={18} className="animate-spin text-zinc-300" />
-                  ) : (
-                    <Camera size={18} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleListening}
-                  disabled={isProcessingLLM || isAnalyzingImage || isSyncingLog}
-                  className={`p-1 rounded-md transition-colors disabled:opacity-50 ${
-                    isListening
-                      ? 'text-red-500 animate-pulse'
-                      : 'text-zinc-500 hover:text-white'
-                  }`}
-                  aria-label={isListening ? 'Stop listening' : 'Start dictation'}
-                  aria-pressed={isListening}
-                >
-                  <Mic size={18} />
-                </button>
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={handleImageSelected}
+                    aria-hidden
+                  />
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={isProcessingLLM || isReadingImage || isSyncingLog}
+                    className={`p-1 rounded-md transition-colors disabled:opacity-50 ${
+                      selectedImageBase64
+                        ? 'text-blue-400 hover:text-blue-300'
+                        : 'text-zinc-500 hover:text-white'
+                    }`}
+                    aria-label="Photograph or upload meal"
+                  >
+                    {isReadingImage ? (
+                      <Loader2 size={18} className="animate-spin text-zinc-300" />
+                    ) : (
+                      <Camera size={18} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleListening}
+                    disabled={isProcessingLLM || isReadingImage || isSyncingLog}
+                    className={`p-1 rounded-md transition-colors disabled:opacity-50 ${
+                      isListening
+                        ? 'text-red-500 animate-pulse'
+                        : 'text-zinc-500 hover:text-white'
+                    }`}
+                    aria-label={isListening ? 'Stop listening' : 'Start dictation'}
+                    aria-pressed={isListening}
+                  >
+                    <Mic size={18} />
+                  </button>
+                </div>
               </div>
+
+              {selectedImageBase64 && (
+                <div className="flex items-center gap-3">
+                  <div className="relative shrink-0">
+                    <img
+                      src={selectedImageBase64}
+                      alt="Selected meal"
+                      className="h-14 w-14 rounded-lg object-cover border border-zinc-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={clearSelectedImage}
+                      disabled={isProcessingLLM || isSyncingLog}
+                      className="absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-zinc-800 border border-zinc-700 text-[10px] text-zinc-300 hover:text-white hover:border-zinc-500 leading-none disabled:opacity-50"
+                      aria-label="Remove selected image"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    Photo attached — add text context for weights, then press Enter.
+                  </p>
+                </div>
+              )}
+
+              {isProcessingLLM && (
+                <p className="text-zinc-500 text-xs">
+                  {selectedImageBase64 && rawInput.trim()
+                    ? 'Analyzing photo with your context…'
+                    : selectedImageBase64
+                      ? 'Analyzing meal photo with GPT…'
+                      : 'Calculating recipe with GPT…'}
+                </p>
+              )}
             </div>
-            {(isProcessingLLM || isAnalyzingImage) && (
-              <p className="text-zinc-500 text-xs">
-                {isAnalyzingImage
-                  ? 'Analyzing meal photo with GPT…'
-                  : 'Calculating recipe with GPT…'}
-              </p>
-            )}
           </div>
         </>
       )}
