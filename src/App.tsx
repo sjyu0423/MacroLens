@@ -635,20 +635,23 @@ function App() {
   useEffect(() => {
     let cancelled = false
 
-    fetch('https://beta.ourmanna.com/api/v1/get?format=json&order=daily')
+    fetch('https://corsproxy.io/?https://labs.bible.org/api/?passage=votd&type=json')
       .then((res) => {
         if (!res.ok) throw new Error('API failed')
         return res.json()
       })
       .then((data) => {
         if (cancelled) return
-        setVerseText(data.verse.details.text)
-        setVerseReference(data.verse.details.reference)
+        const v = data[0] // Extract from the array
+        // Strip out any HTML formatting tags (like <b>) the API occasionally includes
+        const cleanText = String(v.text ?? '').replace(/<[^>]*>?/gm, '')
+        setVerseText(cleanText)
+        setVerseReference(`${v.bookname} ${v.chapter}:${v.verse}`)
       })
       .catch((err) => {
         console.error('Verse fetch error:', err)
         if (cancelled) return
-        // Fallback verse so the UI never appears broken
+        // Fallback so the UI never appears broken
         setVerseText('I can do all things through Christ who strengthens me.')
         setVerseReference('Philippians 4:13')
       })
