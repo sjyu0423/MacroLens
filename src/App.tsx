@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Mic } from 'lucide-react'
+import { Mic, Search } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
@@ -923,19 +923,14 @@ function App() {
 
   return (
     <div className="bg-black text-white h-screen overflow-y-auto p-8 pb-64 max-w-2xl mx-auto">
-      <header className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-2">
-            MacroLens
-          </p>
-          <h1 className="text-2xl font-medium tracking-tight text-white">
-            Alpha Search
-          </h1>
-        </div>
+      <header className="mb-6 flex items-center justify-between gap-4">
+        <p className="text-xs tracking-[0.2em] uppercase text-zinc-500">
+          MacroLens
+        </p>
         <button
           type="button"
           onClick={() => void handleSignOut()}
-          className="text-xs text-zinc-500 hover:text-white transition-colors mt-1"
+          className="text-xs text-zinc-500 hover:text-white transition-colors"
         >
           Sign Out
         </button>
@@ -1110,20 +1105,18 @@ function App() {
           </div>
         </div>
 
-        <div className="mt-4 space-y-2">
+        <div className="mt-4">
           {MEAL_SLOT_NAMES.map((slot) => {
             const items = logsByMealSlot[slot]
             const totals = sumLoggedTotals(items)
             const expanded = expandedMeals[slot]
+            const hasItems = items.length > 0
             return (
-              <div
-                key={slot}
-                className="border border-zinc-800 rounded-lg bg-zinc-950 overflow-hidden"
-              >
+              <div key={slot} className="border-b border-zinc-800/50">
                 <button
                   type="button"
                   onClick={() => toggleMealExpanded(slot)}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-zinc-900/80 transition-colors"
+                  className="w-full flex items-center justify-between gap-3 py-3 text-left hover:bg-zinc-900/40 transition-colors"
                   aria-expanded={expanded}
                 >
                   <span className="flex items-center gap-2 min-w-0">
@@ -1137,29 +1130,35 @@ function App() {
                       {items.length} item{items.length === 1 ? '' : 's'}
                     </span>
                   </span>
-                  <span className="shrink-0 text-[11px] text-zinc-500 tabular-nums">
+                  <span
+                    className={`shrink-0 text-[11px] tabular-nums ${
+                      hasItems ? 'text-zinc-500' : 'text-zinc-600'
+                    }`}
+                  >
                     {totals.calories.toFixed(0)} kcal ·{' '}
-                    <span className="text-blue-400">
+                    <span className={hasItems ? 'text-blue-400' : undefined}>
                       P {totals.protein.toFixed(0)}
                     </span>{' '}
-                    <span className="text-green-400">
+                    <span className={hasItems ? 'text-green-400' : undefined}>
                       C {totals.carbs.toFixed(0)}
                     </span>{' '}
-                    <span className="text-yellow-400">
+                    <span className={hasItems ? 'text-yellow-400' : undefined}>
                       F {totals.fat.toFixed(0)}
                     </span>
                   </span>
                 </button>
 
                 {expanded && (
-                  <div className="border-t border-zinc-800 px-3 py-2 space-y-2">
+                  <div className="pb-3 space-y-2">
                     {items.length === 0 ? (
-                      <p className="text-xs text-zinc-600 py-1">No foods logged.</p>
+                      <p className="text-xs text-zinc-600 py-1 pl-5">
+                        No foods logged.
+                      </p>
                     ) : (
                       items.map((entry) => (
                         <div
                           key={entry.id}
-                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
+                          className="bg-zinc-900/60 border border-zinc-800/60 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0">
                             <p className="text-sm text-white truncate">
@@ -1198,22 +1197,23 @@ function App() {
       </section>
 
       <form onSubmit={handleSearchSubmit} className="mb-6">
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
-          placeholder="Search foods…"
-          className="bg-zinc-900 border border-zinc-800 text-white px-4 py-3 rounded-lg w-full mb-4 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
-          aria-label="Search foods"
-        />
-        <button
-          type="submit"
-          disabled={isLoading || isProcessingLLM}
-          className="w-full bg-white text-black font-medium px-4 py-3 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isLoading ? 'Searching…' : 'Search'}
-        </button>
+        <div className="relative">
+          <Search
+            size={16}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
+            aria-hidden
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search foods…"
+            disabled={isLoading || isProcessingLLM}
+            className="bg-zinc-900/80 border border-zinc-800 text-white pl-10 pr-4 py-2.5 rounded-lg w-full text-sm placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+            aria-label="Search foods"
+          />
+        </div>
       </form>
 
       {error && (
