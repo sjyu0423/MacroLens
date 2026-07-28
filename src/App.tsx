@@ -355,6 +355,17 @@ function App() {
   const [currentView, setCurrentView] = useState<'dashboard' | 'add_food'>(
     'dashboard',
   )
+  const [dashboardMode, setDashboardMode] = useState<'daily' | 'weekly'>('daily')
+  const [weeklyDaySummaries, setWeeklyDaySummaries] = useState<
+    {
+      date: string
+      calories: number
+      protein: number
+      carbs: number
+      fat: number
+    }[]
+  >([])
+  const [isFetchingWeekly, setIsFetchingWeekly] = useState(false)
   const [activeMealSlot, setActiveMealSlot] = useState(1)
   const [showCopyPastMeal, setShowCopyPastMeal] = useState(false)
   const [copyPastDate, setCopyPastDate] = useState(() =>
@@ -388,6 +399,32 @@ function App() {
     }),
     { calories: 0, protein: 0, carbs: 0, fat: 0 },
   )
+
+  const weeklyTotals = weeklyDaySummaries.reduce(
+    (acc, day) => ({
+      calories: acc.calories + day.calories,
+      protein: acc.protein + day.protein,
+      carbs: acc.carbs + day.carbs,
+      fat: acc.fat + day.fat,
+    }),
+    { calories: 0, protein: 0, carbs: 0, fat: 0 },
+  )
+
+  const weeklyAverages = {
+    calories: weeklyTotals.calories / 7,
+    protein: weeklyTotals.protein / 7,
+    carbs: weeklyTotals.carbs / 7,
+    fat: weeklyTotals.fat / 7,
+  }
+
+  const weeklyCalorieMax = Math.max(
+    ...weeklyDaySummaries.map((day) => day.calories),
+    targetCalories,
+    1,
+  )
+
+  const progressTotals =
+    dashboardMode === 'weekly' ? weeklyAverages : dailyTotals
 
   const logsByMealSlot = MEAL_SLOT_NAMES.reduce(
     (acc, slot) => {
@@ -489,6 +526,84 @@ function App() {
       cancelled = true
     }
   }, [session, selectedDate])
+
+  useEffect(() => {
+    if (
+      dashboardMode !== 'weekly' ||
+      !session ||
+      !isSupabaseConfigured ||
+      !supabase
+    ) {
+      if (dashboardMode !== 'weekly') {
+        setWeeklyDaySummaries([])
+        setIsFetchingWeekly(false)
+      }
+      return
+    }
+
+    let cancelled = false
+
+    async function fetchWeeklyLogs() {
+      setIsFetchingWeekly(true)
+
+      const startDate = shiftLocalDate(selectedDate, -6)
+      const start = new Date(`${startDate}T00:00:00`).toISOString()
+      const end = new Date(`${selectedDate}T23:59:59.999`).toISOString()
+
+      const { data, error: fetchError } = await supabase!
+        .from('daily_logs')
+        .select('*')
+        .gte('created_at', start)
+        .lte('created_at', end)
+        .order('created_at', { ascending: true })
+
+      if (cancelled) return
+
+      if (fetchError) {
+        setError(`Failed to load weekly logs: ${fetchError.message}`)
+        setWeeklyDaySummaries([])
+        setIsFetchingWeekly(false)
+        return
+      }
+
+      const rows = (data as DailyLogRow[] | null) ?? []
+      const weekDates = Array.from({ length: 7 }, (_, i) =>
+        shiftLocalDate(selectedDate, -6 + i),
+      )
+      const totalsByDate: Record<
+        string,
+        { calories: number; protein: number; carbs: number; fat: number }
+      > = Object.fromEntries(
+        weekDates.map((date) => [
+          date,
+          { calories: 0, protein: 0, carbs: 0, fat: 0 },
+        ]),
+      )
+
+      for (const row of rows) {
+        const dayKey = formatLocalDate(new Date(row.created_at))
+        if (!totalsByDate[dayKey]) continue
+        totalsByDate[dayKey].calories += Number(row.calories) || 0
+        totalsByDate[dayKey].protein += Number(row.protein) || 0
+        totalsByDate[dayKey].carbs += Number(row.carbs) || 0
+        totalsByDate[dayKey].fat += Number(row.fat) || 0
+      }
+
+      setWeeklyDaySummaries(
+        weekDates.map((date) => ({
+          date,
+          ...totalsByDate[date],
+        })),
+      )
+      setIsFetchingWeekly(false)
+    }
+
+    void fetchWeeklyLogs()
+
+    return () => {
+      cancelled = true
+    }
+  }, [dashboardMode, session, selectedDate])
 
   useEffect(() => {
     setCardWeights(
@@ -1144,6 +1259,41 @@ function App() {
       {currentView === 'dashboard' ? (
         <section className="sticky top-0 z-10 bg-black pt-1 pb-2">
           <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+            <div className="mb-4 flex justify-center">
+              <div
+                className="inline-flex rounded-full border border-zinc-800 bg-zinc-950 p-0.5"
+                role="tablist"
+                aria-label="Dashboard mode"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dashboardMode === 'daily'}
+                  onClick={() => setDashboardMode('daily')}
+                  className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
+                    dashboardMode === 'daily'
+                      ? 'bg-zinc-800 text-white'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  Daily
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dashboardMode === 'weekly'}
+                  onClick={() => setDashboardMode('weekly')}
+                  className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
+                    dashboardMode === 'weekly'
+                      ? 'bg-zinc-800 text-white'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  Weekly
+                </button>
+              </div>
+            </div>
+
             <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex items-center gap-1">
@@ -1186,8 +1336,10 @@ function App() {
                     </button>
                   )}
                   <span className="text-xs text-zinc-500 ml-1 tabular-nums">
-                    {getRelativeDateText(selectedDate)}
-                    {isSyncingLog ? ' · syncing…' : ''}
+                    {dashboardMode === 'weekly'
+                      ? `${shiftLocalDate(selectedDate, -6)} → ${selectedDate}`
+                      : getRelativeDateText(selectedDate)}
+                    {isSyncingLog || isFetchingWeekly ? ' · syncing…' : ''}
                   </span>
                 </div>
               </div>
@@ -1199,14 +1351,16 @@ function App() {
                 >
                   {showEditTargets ? 'Done' : 'Edit Targets'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void clearDay()}
-                  disabled={dailyLog.length === 0 || isSyncingLog}
-                  className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Clear Day
-                </button>
+                {dashboardMode === 'daily' && (
+                  <button
+                    type="button"
+                    onClick={() => void clearDay()}
+                    disabled={dailyLog.length === 0 || isSyncingLog}
+                    className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Clear Day
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1263,10 +1417,16 @@ function App() {
               </div>
             )}
 
+            {dashboardMode === 'weekly' && (
+              <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-3">
+                7-Day Averages
+              </p>
+            )}
+
             <div className="space-y-3">
               <MacroProgressRow
                 label="Calories"
-                actual={dailyTotals.calories}
+                actual={progressTotals.calories}
                 target={targetCalories}
                 unit=""
                 barClass="bg-zinc-200"
@@ -1274,7 +1434,7 @@ function App() {
               />
               <MacroProgressRow
                 label="Protein"
-                actual={dailyTotals.protein}
+                actual={progressTotals.protein}
                 target={targetProtein}
                 unit="g"
                 barClass="bg-blue-400"
@@ -1282,7 +1442,7 @@ function App() {
               />
               <MacroProgressRow
                 label="Carbs"
-                actual={dailyTotals.carbs}
+                actual={progressTotals.carbs}
                 target={targetCarbs}
                 unit="g"
                 barClass="bg-green-400"
@@ -1290,7 +1450,7 @@ function App() {
               />
               <MacroProgressRow
                 label="Fat"
-                actual={dailyTotals.fat}
+                actual={progressTotals.fat}
                 target={targetFat}
                 unit="g"
                 barClass="bg-yellow-400"
@@ -1299,6 +1459,7 @@ function App() {
             </div>
           </div>
 
+          {dashboardMode === 'daily' ? (
           <div className="mt-4">
             {MEAL_SLOT_NAMES.map((slot, index) => {
               const items = logsByMealSlot[slot]
@@ -1400,6 +1561,63 @@ function App() {
               )
             })}
           </div>
+          ) : (
+            <div className="mt-4 border border-zinc-800 rounded-lg bg-zinc-900/60 p-4">
+              <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-4">
+                Daily calories · last 7 days
+              </p>
+              {isFetchingWeekly && weeklyDaySummaries.length === 0 ? (
+                <p className="text-xs text-zinc-500">Loading weekly trend…</p>
+              ) : (
+                <div className="flex items-end gap-2 h-36">
+                  {weeklyDaySummaries.map((day) => {
+                    const heightPct = Math.max(
+                      (day.calories / weeklyCalorieMax) * 100,
+                      day.calories > 0 ? 4 : 0,
+                    )
+                    const overTarget = day.calories > targetCalories
+                    const weekday = parseLocalDate(day.date).toLocaleDateString(
+                      undefined,
+                      { weekday: 'short' },
+                    )
+                    const dayNum = day.date.slice(8)
+                    return (
+                      <div
+                        key={day.date}
+                        className="flex-1 flex flex-col items-center gap-1.5 min-w-0"
+                      >
+                        <span className="text-[10px] text-zinc-500 tabular-nums">
+                          {day.calories > 0 ? day.calories.toFixed(0) : '—'}
+                        </span>
+                        <div className="w-full h-24 flex items-end justify-center">
+                          <div
+                            className={`w-full max-w-[28px] rounded-t-sm transition-all ${
+                              day.calories === 0
+                                ? 'bg-zinc-800'
+                                : overTarget
+                                  ? 'bg-red-400/80'
+                                  : 'bg-zinc-300'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                            title={`${day.date}: ${day.calories.toFixed(0)} kcal`}
+                          />
+                        </div>
+                        <span className="text-[10px] text-zinc-400 truncate w-full text-center">
+                          {weekday}
+                        </span>
+                        <span className="text-[10px] text-zinc-600 tabular-nums">
+                          {dayNum}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              <p className="mt-4 text-[11px] text-zinc-600">
+                Bars above target tint red · empty days show as a dash
+              </p>
+            </div>
+          )}
         </section>
       ) : (
         <>
