@@ -200,6 +200,31 @@ function shiftLocalDate(dateStr: string, days: number): string {
   return formatLocalDate(date)
 }
 
+function parseLocalDate(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+function getRelativeDateText(selectedDate: string): string {
+  const selected = parseLocalDate(selectedDate)
+  const today = parseLocalDate(todayLocalDate())
+  const diffMs = today.getTime() - selected.getTime()
+  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24))
+
+  if (diffDays === 0) return 'Today'
+  if (diffDays === 1) return 'Yesterday'
+  if (diffDays > 1 && diffDays <= 6) return `${diffDays} days ago`
+  if (diffDays === 7) return '1 week ago'
+  if (diffDays > 7) {
+    const weeks = Math.floor(diffDays / 7)
+    return weeks === 1 ? '1 week ago' : `${weeks} weeks ago`
+  }
+  // Future dates
+  if (diffDays === -1) return 'Tomorrow'
+  if (diffDays < -1) return `${Math.abs(diffDays)} days ahead`
+  return ''
+}
+
 /** Inclusive local-day bounds as ISO strings for timestamptz filtering. */
 function localDayBounds(dateStr: string): { start: string; end: string } {
   const [y, m, d] = dateStr.split('-').map(Number)
@@ -317,6 +342,12 @@ function App() {
     'dashboard',
   )
   const [activeMealSlot, setActiveMealSlot] = useState(1)
+  const [showCopyPastMeal, setShowCopyPastMeal] = useState(false)
+  const [copyPastDate, setCopyPastDate] = useState(() =>
+    shiftLocalDate(todayLocalDate(), -1),
+  )
+  const [isFetchingPastMeal, setIsFetchingPastMeal] = useState(false)
+  const [copyPastError, setCopyPastError] = useState('')
   const [expandedMeals, setExpandedMeals] = useState<
     Record<MealSlotName, boolean>
   >({
@@ -769,6 +800,9 @@ function App() {
     setActiveMealSlot(slot)
     setCurrentView('add_food')
     setError('')
+    setCopyPastError('')
+    setShowCopyPastMeal(false)
+    setCopyPastDate(shiftLocalDate(todayLocalDate(), -1))
     setActiveRecipePreview(null)
     setSearchResults([])
     setSearchQuery('')
@@ -786,6 +820,67 @@ function App() {
     setSearchQuery('')
     setRawInput('')
     setError('')
+    setCopyPastError('')
+    setShowCopyPastMeal(false)
+  }
+
+  async function fetchPastMealForReview() {
+    if (!isSupabaseConfigured || !supabase) {
+      setCopyPastError(
+        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      )
+      return
+    }
+
+    setIsFetchingPastMeal(true)
+    setCopyPastError('')
+    setError('')
+
+    const { start, end } = localDayBounds(copyPastDate)
+    const { data, error: fetchError } = await supabase
+      .from('daily_logs')
+      .select('*')
+      .eq('meal_slot', activeMealSlotName)
+      .gte('created_at', start)
+      .lt('created_at', end)
+      .order('created_at', { ascending: true })
+
+    setIsFetchingPastMeal(false)
+
+    if (fetchError) {
+      setCopyPastError(`Failed to fetch past meal: ${fetchError.message}`)
+      return
+    }
+
+    const rows = (data as DailyLogRow[] | null)?.map(mapRowToLoggedItem) ?? []
+    if (rows.length === 0) {
+      setActiveRecipePreview(null)
+      setCopyPastError(
+        `No logs found for this meal on ${copyPastDate}`,
+      )
+      return
+    }
+
+    const ingredients: CustomMealIngredient[] = rows.map((entry) => ({
+      name: entry.name,
+      weight: entry.weight,
+      calories: entry.calories,
+      protein: entry.protein,
+      carbs: entry.carbs,
+      fat: entry.fat,
+      baseWeight: entry.weight > 0 ? entry.weight : 1,
+      baseCalories: entry.calories,
+      baseProtein: entry.protein,
+      baseCarbs: entry.carbs,
+      baseFat: entry.fat,
+    }))
+
+    setActiveRecipePreview({
+      recipeName: `Copied Meal ${activeMealSlot} · ${copyPastDate}`,
+      ingredients,
+      totals: sumRecipeTotals(ingredients),
+    })
+    setCopyPastError('')
   }
 
   async function confirmCustomFood() {
@@ -1033,9 +1128,12 @@ function App() {
                       onClick={() => setSelectedDate(todayLocalDate())}
                       className="text-xs text-zinc-500 hover:text-white transition-colors ml-1"
                     >
-                      Today
+                      Jump to today
                     </button>
                   )}
+                  <span className="text-xs text-zinc-500 ml-1 tabular-nums">
+                    {getRelativeDateText(selectedDate)}
+                  </span>
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -1264,7 +1362,7 @@ function App() {
             <span className="w-12" aria-hidden />
           </div>
 
-          <form onSubmit={handleSearchSubmit} className="mb-6">
+          <form onSubmit={handleSearchSubmit} className="mb-4">
             <div className="relative">
               <Search
                 size={16}
@@ -1283,6 +1381,64 @@ function App() {
               />
             </div>
           </form>
+
+          <div className="mb-6">
+            {!showCopyPastMeal ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCopyPastMeal(true)
+                  setCopyPastError('')
+                  setCopyPastDate(shiftLocalDate(todayLocalDate(), -1))
+                }}
+                className="w-full border border-zinc-800 bg-zinc-900/60 text-zinc-300 text-sm px-4 py-2.5 rounded-lg hover:border-zinc-600 hover:text-white transition-colors"
+              >
+                Copy from Past Meal
+              </button>
+            ) : (
+              <div className="border border-zinc-800 rounded-lg bg-zinc-900/60 p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-zinc-400">
+                    Copy Meal {activeMealSlot} from a past day
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCopyPastMeal(false)
+                      setCopyPastError('')
+                    }}
+                    className="text-xs text-zinc-500 hover:text-white transition-colors"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={copyPastDate}
+                    onChange={(e) => {
+                      if (e.target.value) setCopyPastDate(e.target.value)
+                    }}
+                    className="flex-1 bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-2 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
+                    aria-label="Past meal date"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void fetchPastMealForReview()}
+                    disabled={isFetchingPastMeal || isSyncingLog}
+                    className="shrink-0 bg-white text-black text-xs font-medium px-3 py-2 rounded-md hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                  >
+                    {isFetchingPastMeal ? 'Fetching…' : 'Fetch & Review'}
+                  </button>
+                </div>
+                {copyPastError && (
+                  <p className="text-xs text-zinc-500" role="status">
+                    {copyPastError}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
 
           {error && (
             <p className="text-red-500 text-sm mb-4" role="alert">
