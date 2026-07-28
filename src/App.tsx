@@ -313,8 +313,10 @@ function App() {
   const [targetsHydrated, setTargetsHydrated] = useState(false)
   const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
-  const [selectedMealSlot, setSelectedMealSlot] =
-    useState<MealSlotName>('Meal 1')
+  const [currentView, setCurrentView] = useState<'dashboard' | 'add_food'>(
+    'dashboard',
+  )
+  const [activeMealSlot, setActiveMealSlot] = useState(1)
   const [expandedMeals, setExpandedMeals] = useState<
     Record<MealSlotName, boolean>
   >({
@@ -327,6 +329,7 @@ function App() {
   })
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const activeMealSlotName = MEAL_SLOT_NAMES[activeMealSlot - 1] ?? 'Meal 1'
 
   const dailyTotals = dailyLog.reduce(
     (acc, item) => ({
@@ -709,7 +712,7 @@ function App() {
       protein: scaleMacroValue(item.protein_100g, weight),
       carbs: scaleMacroValue(item.carbs_100g, weight),
       fat: scaleMacroValue(item.fat_100g, weight),
-      meal_slot: selectedMealSlot,
+      meal_slot: activeMealSlotName,
       created_at: localNoonISO(selectedDate),
     }
 
@@ -731,6 +734,12 @@ function App() {
 
     const logged = mapRowToLoggedItem(data as DailyLogRow)
     setDailyLog((prev) => [logged, ...prev])
+    setExpandedMeals((prev) => ({ ...prev, [activeMealSlotName]: true }))
+    setActiveRecipePreview(null)
+    setSearchResults([])
+    setSearchQuery('')
+    setRawInput('')
+    setCurrentView('dashboard')
   }
 
   function cancelCustomFoodPreview() {
@@ -755,6 +764,30 @@ function App() {
     setExpandedMeals((prev) => ({ ...prev, [slot]: !prev[slot] }))
   }
 
+  function openAddFood(slotNumber: number) {
+    const slot = Math.min(6, Math.max(1, slotNumber))
+    setActiveMealSlot(slot)
+    setCurrentView('add_food')
+    setError('')
+    setActiveRecipePreview(null)
+    setSearchResults([])
+    setSearchQuery('')
+    setRawInput('')
+  }
+
+  function backToDashboard() {
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop()
+      setIsListening(false)
+    }
+    setCurrentView('dashboard')
+    setActiveRecipePreview(null)
+    setSearchResults([])
+    setSearchQuery('')
+    setRawInput('')
+    setError('')
+  }
+
   async function confirmCustomFood() {
     if (!activeRecipePreview) return
 
@@ -773,7 +806,7 @@ function App() {
       protein: Number(totals.protein.toFixed(1)),
       carbs: Number(totals.carbs.toFixed(1)),
       fat: Number(totals.fat.toFixed(1)),
-      meal_slot: selectedMealSlot,
+      meal_slot: activeMealSlotName,
       created_at: localNoonISO(selectedDate),
     }
 
@@ -795,9 +828,12 @@ function App() {
 
     const loggedMeal = mapRowToLoggedItem(data as DailyLogRow)
     setDailyLog((prev) => [loggedMeal, ...prev])
-    setExpandedMeals((prev) => ({ ...prev, [selectedMealSlot]: true }))
+    setExpandedMeals((prev) => ({ ...prev, [activeMealSlotName]: true }))
     setActiveRecipePreview(null)
     setRawInput('')
+    setSearchResults([])
+    setSearchQuery('')
+    setCurrentView('dashboard')
   }
 
   async function removeLoggedItem(id: string | number) {
@@ -922,7 +958,11 @@ function App() {
   }
 
   return (
-    <div className="bg-black text-white h-screen overflow-y-auto p-8 pb-64 max-w-2xl mx-auto">
+    <div
+      className={`bg-black text-white h-screen overflow-y-auto p-8 max-w-2xl mx-auto ${
+        currentView === 'add_food' ? 'pb-64' : 'pb-8'
+      }`}
+    >
       <header className="mb-6 flex items-center justify-between gap-4">
         <p className="text-xs tracking-[0.2em] uppercase text-zinc-500">
           MacroLens
@@ -949,545 +989,560 @@ function App() {
         </div>
       )}
 
-      <section className="sticky top-0 z-10 bg-black pt-1 pb-2 mb-6">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-sm font-medium tracking-wide text-zinc-300 shrink-0">
-                Daily Plate{isSyncingLog ? ' · syncing…' : ''}
-              </h2>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedDate((d) => shiftLocalDate(d, -1))
-                  }
-                  className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
-                  aria-label="Previous day"
-                >
-                  ‹
-                </button>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => {
-                    if (e.target.value) setSelectedDate(e.target.value)
-                  }}
-                  className="bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-1.5 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
-                  aria-label="Selected date"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedDate((d) => shiftLocalDate(d, 1))
-                  }
-                  className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
-                  aria-label="Next day"
-                >
-                  ›
-                </button>
-                {selectedDate !== todayLocalDate() && (
+      {currentView === 'dashboard' ? (
+        <section className="sticky top-0 z-10 bg-black pt-1 pb-2">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+            <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-medium tracking-wide text-zinc-300 shrink-0">
+                  Daily Plate{isSyncingLog ? ' · syncing…' : ''}
+                </h2>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setSelectedDate(todayLocalDate())}
-                    className="text-xs text-zinc-500 hover:text-white transition-colors ml-1"
+                    onClick={() =>
+                      setSelectedDate((d) => shiftLocalDate(d, -1))
+                    }
+                    className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
+                    aria-label="Previous day"
                   >
-                    Today
+                    ‹
                   </button>
-                )}
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => {
+                      if (e.target.value) setSelectedDate(e.target.value)
+                    }}
+                    className="bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-1.5 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
+                    aria-label="Selected date"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedDate((d) => shiftLocalDate(d, 1))
+                    }
+                    className="h-8 w-8 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors"
+                    aria-label="Next day"
+                  >
+                    ›
+                  </button>
+                  {selectedDate !== todayLocalDate() && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDate(todayLocalDate())}
+                      className="text-xs text-zinc-500 hover:text-white transition-colors ml-1"
+                    >
+                      Today
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowEditTargets((open) => !open)}
+                  className="text-xs text-zinc-500 hover:text-white transition-colors"
+                >
+                  {showEditTargets ? 'Done' : 'Edit Targets'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void clearDay()}
+                  disabled={dailyLog.length === 0 || isSyncingLog}
+                  className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Clear Day
+                </button>
               </div>
             </div>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowEditTargets((open) => !open)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
-              >
-                {showEditTargets ? 'Done' : 'Edit Targets'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void clearDay()}
-                disabled={dailyLog.length === 0 || isSyncingLog}
-                className="text-xs text-zinc-500 hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Clear Day
-              </button>
+
+            {showEditTargets && (
+              <div className="mb-4 grid grid-cols-2 gap-3 border border-zinc-800 rounded-lg p-3 bg-zinc-950">
+                <label className="text-xs text-zinc-500">
+                  Calories
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetCalories}
+                    onChange={(e) =>
+                      setTargetCalories(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                  />
+                </label>
+                <label className="text-xs text-blue-400">
+                  Protein (g)
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetProtein}
+                    onChange={(e) =>
+                      setTargetProtein(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                  />
+                </label>
+                <label className="text-xs text-green-400">
+                  Carbs (g)
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetCarbs}
+                    onChange={(e) =>
+                      setTargetCarbs(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                  />
+                </label>
+                <label className="text-xs text-yellow-400">
+                  Fat (g)
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetFat}
+                    onChange={(e) =>
+                      setTargetFat(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <MacroProgressRow
+                label="Calories"
+                actual={dailyTotals.calories}
+                target={targetCalories}
+                unit=""
+                barClass="bg-zinc-200"
+                labelClass="text-zinc-400"
+              />
+              <MacroProgressRow
+                label="Protein"
+                actual={dailyTotals.protein}
+                target={targetProtein}
+                unit="g"
+                barClass="bg-blue-400"
+                labelClass="text-blue-400"
+              />
+              <MacroProgressRow
+                label="Carbs"
+                actual={dailyTotals.carbs}
+                target={targetCarbs}
+                unit="g"
+                barClass="bg-green-400"
+                labelClass="text-green-400"
+              />
+              <MacroProgressRow
+                label="Fat"
+                actual={dailyTotals.fat}
+                target={targetFat}
+                unit="g"
+                barClass="bg-yellow-400"
+                labelClass="text-yellow-400"
+              />
             </div>
           </div>
 
-          {showEditTargets && (
-            <div className="mb-4 grid grid-cols-2 gap-3 border border-zinc-800 rounded-lg p-3 bg-zinc-950">
-              <label className="text-xs text-zinc-500">
-                Calories
-                <input
-                  type="number"
-                  min={1}
-                  value={targetCalories}
-                  onChange={(e) =>
-                    setTargetCalories(Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                />
-              </label>
-              <label className="text-xs text-blue-400">
-                Protein (g)
-                <input
-                  type="number"
-                  min={1}
-                  value={targetProtein}
-                  onChange={(e) =>
-                    setTargetProtein(Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                />
-              </label>
-              <label className="text-xs text-green-400">
-                Carbs (g)
-                <input
-                  type="number"
-                  min={1}
-                  value={targetCarbs}
-                  onChange={(e) =>
-                    setTargetCarbs(Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                />
-              </label>
-              <label className="text-xs text-yellow-400">
-                Fat (g)
-                <input
-                  type="number"
-                  min={1}
-                  value={targetFat}
-                  onChange={(e) =>
-                    setTargetFat(Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="mt-1 w-full bg-zinc-900 border border-zinc-800 text-white px-3 py-2 rounded-md text-sm tabular-nums focus:outline-none focus:border-zinc-600"
-                />
-              </label>
+          <div className="mt-4">
+            {MEAL_SLOT_NAMES.map((slot, index) => {
+              const items = logsByMealSlot[slot]
+              const totals = sumLoggedTotals(items)
+              const expanded = expandedMeals[slot]
+              const hasItems = items.length > 0
+              const slotNumber = index + 1
+              return (
+                <div key={slot} className="border-b border-zinc-800/50">
+                  <div className="flex items-center gap-2 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleMealExpanded(slot)}
+                      className="flex-1 flex items-center justify-between gap-3 text-left hover:bg-zinc-900/40 transition-colors rounded-md px-1 -mx-1"
+                      aria-expanded={expanded}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="text-zinc-500 text-xs w-3">
+                          {expanded ? '▾' : '▸'}
+                        </span>
+                        <span className="text-sm font-medium text-zinc-200">
+                          {slot}
+                        </span>
+                        <span className="text-[11px] text-zinc-600">
+                          {items.length} item{items.length === 1 ? '' : 's'}
+                        </span>
+                      </span>
+                      <span
+                        className={`shrink-0 text-[11px] tabular-nums ${
+                          hasItems ? 'text-zinc-500' : 'text-zinc-600'
+                        }`}
+                      >
+                        {totals.calories.toFixed(0)} kcal ·{' '}
+                        <span className={hasItems ? 'text-blue-400' : undefined}>
+                          P {totals.protein.toFixed(0)}
+                        </span>{' '}
+                        <span className={hasItems ? 'text-green-400' : undefined}>
+                          C {totals.carbs.toFixed(0)}
+                        </span>{' '}
+                        <span className={hasItems ? 'text-yellow-400' : undefined}>
+                          F {totals.fat.toFixed(0)}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAddFood(slotNumber)}
+                      className="shrink-0 h-7 w-7 rounded-md border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-500 transition-colors text-sm leading-none"
+                      aria-label={`Add food to ${slot}`}
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  {expanded && (
+                    <div className="pb-3 space-y-2">
+                      {items.length === 0 ? (
+                        <p className="text-xs text-zinc-600 py-1 pl-5">
+                          No foods logged.
+                        </p>
+                      ) : (
+                        items.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="bg-zinc-900/60 border border-zinc-800/60 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm text-white truncate">
+                                {entry.name}
+                              </p>
+                              <p className="text-xs text-zinc-500">
+                                {entry.weight}g · {entry.calories.toFixed(1)} kcal
+                                ·{' '}
+                                <span className="text-blue-400">
+                                  P {entry.protein.toFixed(1)}
+                                </span>{' '}
+                                <span className="text-green-400">
+                                  C {entry.carbs.toFixed(1)}
+                                </span>{' '}
+                                <span className="text-yellow-400">
+                                  F {entry.fat.toFixed(1)}
+                                </span>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void removeLoggedItem(entry.id)}
+                              disabled={isSyncingLog}
+                              className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors disabled:opacity-40"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : (
+        <>
+          <div className="mb-6 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={backToDashboard}
+              className="text-xs text-zinc-500 hover:text-white transition-colors"
+            >
+              ← Back
+            </button>
+            <p className="text-sm text-zinc-300">
+              Adding to Meal {activeMealSlot}
+            </p>
+            <span className="w-12" aria-hidden />
+          </div>
+
+          <form onSubmit={handleSearchSubmit} className="mb-6">
+            <div className="relative">
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
+                aria-hidden
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search foods…"
+                disabled={isLoading || isProcessingLLM}
+                className="bg-zinc-900/80 border border-zinc-800 text-white pl-10 pr-4 py-2.5 rounded-lg w-full text-sm placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+                aria-label="Search foods"
+              />
             </div>
+          </form>
+
+          {error && (
+            <p className="text-red-500 text-sm mb-4" role="alert">
+              {error}
+            </p>
           )}
 
-          <div className="space-y-3">
-            <MacroProgressRow
-              label="Calories"
-              actual={dailyTotals.calories}
-              target={targetCalories}
-              unit=""
-              barClass="bg-zinc-200"
-              labelClass="text-zinc-400"
-            />
-            <MacroProgressRow
-              label="Protein"
-              actual={dailyTotals.protein}
-              target={targetProtein}
-              unit="g"
-              barClass="bg-blue-400"
-              labelClass="text-blue-400"
-            />
-            <MacroProgressRow
-              label="Carbs"
-              actual={dailyTotals.carbs}
-              target={targetCarbs}
-              unit="g"
-              barClass="bg-green-400"
-              labelClass="text-green-400"
-            />
-            <MacroProgressRow
-              label="Fat"
-              actual={dailyTotals.fat}
-              target={targetFat}
-              unit="g"
-              barClass="bg-yellow-400"
-              labelClass="text-yellow-400"
-            />
-          </div>
-        </div>
+          {(isLoading || isProcessingLLM) && (
+            <p className="text-zinc-500 text-sm mb-4">
+              {isProcessingLLM ? 'Calculating recipe…' : 'Loading results…'}
+            </p>
+          )}
 
-        <div className="mt-4">
-          {MEAL_SLOT_NAMES.map((slot) => {
-            const items = logsByMealSlot[slot]
-            const totals = sumLoggedTotals(items)
-            const expanded = expandedMeals[slot]
-            const hasItems = items.length > 0
-            return (
-              <div key={slot} className="border-b border-zinc-800/50">
-                <button
-                  type="button"
-                  onClick={() => toggleMealExpanded(slot)}
-                  className="w-full flex items-center justify-between gap-3 py-3 text-left hover:bg-zinc-900/40 transition-colors"
-                  aria-expanded={expanded}
+          {!isLoading &&
+            !isProcessingLLM &&
+            searchResults.length === 0 &&
+            !error &&
+            !activeRecipePreview && (
+              <p className="text-zinc-600 text-sm">
+                Search a food or describe a meal below.
+              </p>
+            )}
+
+          <div>
+            {searchResults.map((item) => {
+              const weight = getCardWeight(item.id)
+              return (
+                <article
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => void logFoodItem(item)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      void logFoodItem(item)
+                    }
+                  }}
+                  className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="text-zinc-500 text-xs w-3">
-                      {expanded ? '▾' : '▸'}
-                    </span>
-                    <span className="text-sm font-medium text-zinc-200">
-                      {slot}
-                    </span>
-                    <span className="text-[11px] text-zinc-600">
-                      {items.length} item{items.length === 1 ? '' : 's'}
-                    </span>
-                  </span>
-                  <span
-                    className={`shrink-0 text-[11px] tabular-nums ${
-                      hasItems ? 'text-zinc-500' : 'text-zinc-600'
-                    }`}
-                  >
-                    {totals.calories.toFixed(0)} kcal ·{' '}
-                    <span className={hasItems ? 'text-blue-400' : undefined}>
-                      P {totals.protein.toFixed(0)}
-                    </span>{' '}
-                    <span className={hasItems ? 'text-green-400' : undefined}>
-                      C {totals.carbs.toFixed(0)}
-                    </span>{' '}
-                    <span className={hasItems ? 'text-yellow-400' : undefined}>
-                      F {totals.fat.toFixed(0)}
-                    </span>
-                  </span>
-                </button>
-
-                {expanded && (
-                  <div className="pb-3 space-y-2">
-                    {items.length === 0 ? (
-                      <p className="text-xs text-zinc-600 py-1 pl-5">
-                        No foods logged.
-                      </p>
-                    ) : (
-                      items.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className="bg-zinc-900/60 border border-zinc-800/60 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm text-white truncate">
-                              {entry.name}
-                            </p>
-                            <p className="text-xs text-zinc-500">
-                              {entry.weight}g · {entry.calories.toFixed(1)} kcal ·{' '}
-                              <span className="text-blue-400">
-                                P {entry.protein.toFixed(1)}
-                              </span>{' '}
-                              <span className="text-green-400">
-                                C {entry.carbs.toFixed(1)}
-                              </span>{' '}
-                              <span className="text-yellow-400">
-                                F {entry.fat.toFixed(1)}
-                              </span>
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void removeLoggedItem(entry.id)}
-                            disabled={isSyncingLog}
-                            className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors disabled:opacity-40"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <h2 className="text-base font-medium text-white leading-snug">
+                      {item.name}
+                    </h2>
+                    {item.brand && (
+                      <span className="shrink-0 text-xs text-zinc-500">
+                        {item.brand}
+                      </span>
                     )}
                   </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
 
-      <form onSubmit={handleSearchSubmit} className="mb-6">
-        <div className="relative">
-          <Search
-            size={16}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
-            aria-hidden
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Search foods…"
-            disabled={isLoading || isProcessingLLM}
-            className="bg-zinc-900/80 border border-zinc-800 text-white pl-10 pr-4 py-2.5 rounded-lg w-full text-sm placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
-            aria-label="Search foods"
-          />
-        </div>
-      </form>
-
-      {error && (
-        <p className="text-red-500 text-sm mb-4" role="alert">
-          {error}
-        </p>
-      )}
-
-      {(isLoading || isProcessingLLM) && (
-        <p className="text-zinc-500 text-sm mb-4">
-          {isProcessingLLM ? 'Calculating recipe…' : 'Loading results…'}
-        </p>
-      )}
-
-      {!isLoading &&
-        !isProcessingLLM &&
-        searchResults.length === 0 &&
-        !error && (
-          <p className="text-zinc-600 text-sm">No results yet.</p>
-        )}
-
-      <div>
-        {searchResults.map((item) => {
-          const weight = getCardWeight(item.id)
-          return (
-            <article
-              key={item.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => void logFoodItem(item)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  void logFoodItem(item)
-                }
-              }}
-              className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-3 cursor-pointer hover:border-zinc-500 transition-colors"
-            >
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <h2 className="text-base font-medium text-white leading-snug">
-                  {item.name}
-                </h2>
-                {item.brand && (
-                  <span className="shrink-0 text-xs text-zinc-500">
-                    {item.brand}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 mb-3">
-                <input
-                  type="number"
-                  min={1}
-                  step="any"
-                  value={weight}
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    const next = Number(e.target.value)
-                    updateCardWeight(
-                      item.id,
-                      Number.isFinite(next) && next > 0 ? next : 1,
-                    )
-                  }}
-                  className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
-                  aria-label={`Weight in grams for ${item.name}`}
-                />
-                <span className="text-[11px] uppercase tracking-wider text-zinc-600">
-                  g · click card to log
-                </span>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2 text-sm">
-                <div>
-                  <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
-                  <p className="text-white font-medium tabular-nums">
-                    {scaleMacro(item.calories_100g, weight)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-blue-400 text-xs mb-0.5">Protein</p>
-                  <p className="text-blue-400 font-medium tabular-nums">
-                    {scaleMacro(item.protein_100g, weight)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-green-400 text-xs mb-0.5">Carbs</p>
-                  <p className="text-green-400 font-medium tabular-nums">
-                    {scaleMacro(item.carbs_100g, weight)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
-                  <p className="text-yellow-400 font-medium tabular-nums">
-                    {scaleMacro(item.fat_100g, weight)}g
-                  </p>
-                </div>
-              </div>
-            </article>
-          )
-        })}
-      </div>
-
-      <div className="fixed bottom-0 left-1/2 w-full max-w-2xl -translate-x-1/2 bg-black border-t border-zinc-800 p-4 space-y-3">
-        {activeRecipePreview && (
-          <div className="border border-zinc-800 rounded-lg p-4 bg-zinc-950 max-h-72 overflow-y-auto">
-            <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
-              Preview · edit weights · confirm to log
-            </p>
-            <h3 className="text-base font-medium text-white mb-3">
-              {activeRecipePreview.recipeName}
-            </h3>
-
-            <div className="space-y-2 mb-4">
-              {activeRecipePreview.ingredients.map((ing, index) => (
-                <div
-                  key={`${ing.name}-${index}`}
-                  className="border border-zinc-800 rounded-lg px-3 py-2 bg-zinc-900"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <p className="text-sm text-white leading-snug min-w-0 truncate">
-                      {ing.name}
-                    </p>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <input
-                        type="number"
-                        min={0.1}
-                        step="any"
-                        value={ing.weight}
-                        onChange={(e) =>
-                          updatePreviewIngredientWeight(
-                            index,
-                            Number(e.target.value),
-                          )
-                        }
-                        className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
-                        aria-label={`Weight in grams for ${ing.name}`}
-                      />
-                      <span className="text-xs text-zinc-500">g</span>
-                    </div>
+                  <div className="flex items-center gap-2 mb-3">
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={weight}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const next = Number(e.target.value)
+                        updateCardWeight(
+                          item.id,
+                          Number.isFinite(next) && next > 0 ? next : 1,
+                        )
+                      }}
+                      className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
+                      aria-label={`Weight in grams for ${item.name}`}
+                    />
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-600">
+                      g · click card to log
+                    </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-2 text-xs">
+
+                  <div className="grid grid-cols-4 gap-2 text-sm">
                     <div>
-                      <p className="text-zinc-600 mb-0.5">Cal</p>
-                      <p className="text-white tabular-nums">
-                        {ing.calories.toFixed(1)}
+                      <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+                      <p className="text-white font-medium tabular-nums">
+                        {scaleMacro(item.calories_100g, weight)}
                       </p>
                     </div>
                     <div>
-                      <p className="text-blue-400/70 mb-0.5">P</p>
-                      <p className="text-blue-400 tabular-nums">
-                        {ing.protein.toFixed(1)}g
+                      <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+                      <p className="text-blue-400 font-medium tabular-nums">
+                        {scaleMacro(item.protein_100g, weight)}g
                       </p>
                     </div>
                     <div>
-                      <p className="text-green-400/70 mb-0.5">C</p>
-                      <p className="text-green-400 tabular-nums">
-                        {ing.carbs.toFixed(1)}g
+                      <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+                      <p className="text-green-400 font-medium tabular-nums">
+                        {scaleMacro(item.carbs_100g, weight)}g
                       </p>
                     </div>
                     <div>
-                      <p className="text-yellow-400/70 mb-0.5">F</p>
-                      <p className="text-yellow-400 tabular-nums">
-                        {ing.fat.toFixed(1)}g
+                      <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+                      <p className="text-yellow-400 font-medium tabular-nums">
+                        {scaleMacro(item.fat_100g, weight)}g
                       </p>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="border border-zinc-700 rounded-lg p-3 mb-4 bg-black">
-              <p className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
-                Total Macros · {activeRecipePreview.totals.weight.toFixed(0)}g
-              </p>
-              <div className="grid grid-cols-4 gap-2 text-sm">
-                <div>
-                  <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
-                  <p className="text-white font-medium tabular-nums">
-                    {activeRecipePreview.totals.calories.toFixed(1)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-blue-400 text-xs mb-0.5">Protein</p>
-                  <p className="text-blue-400 font-medium tabular-nums">
-                    {activeRecipePreview.totals.protein.toFixed(1)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-green-400 text-xs mb-0.5">Carbs</p>
-                  <p className="text-green-400 font-medium tabular-nums">
-                    {activeRecipePreview.totals.carbs.toFixed(1)}g
-                  </p>
-                </div>
-                <div>
-                  <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
-                  <p className="text-yellow-400 font-medium tabular-nums">
-                    {activeRecipePreview.totals.fat.toFixed(1)}g
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <label className="flex items-center gap-2 text-xs text-zinc-500">
-                <span className="shrink-0">Log to:</span>
-                <select
-                  value={selectedMealSlot}
-                  onChange={(e) =>
-                    setSelectedMealSlot(normalizeMealSlot(e.target.value))
-                  }
-                  disabled={isSyncingLog}
-                  className="flex-1 appearance-none border border-zinc-700 bg-zinc-900 text-zinc-200 px-3 py-2 rounded-lg text-sm hover:border-zinc-500 transition-colors disabled:opacity-50 focus:outline-none focus:border-zinc-500"
-                  aria-label="Log to meal slot"
-                >
-                  {MEAL_SLOT_NAMES.map((slot) => (
-                    <option key={slot} value={slot}>
-                      {slot}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={cancelCustomFoodPreview}
-                  disabled={isSyncingLog}
-                  className="flex-1 border border-zinc-700 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void confirmCustomFood()}
-                  disabled={isSyncingLog}
-                  className="flex-1 bg-white text-black font-medium px-4 py-2 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
-                >
-                  {isSyncingLog ? 'Logging…' : 'Confirm & Log'}
-                </button>
-              </div>
-            </div>
+                </article>
+              )
+            })}
           </div>
-        )}
 
-        <div className="relative flex items-center gap-2">
-          <input
-            type="text"
-            value={rawInput}
-            onChange={(e) => setRawInput(e.target.value)}
-            onKeyDown={handleDropzoneKeyDown}
-            placeholder="Type or dictate meal (e.g., 100g salmon, 200g rice)..."
-            disabled={isProcessingLLM || isSyncingLog}
-            className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-12 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
-            aria-label="Type or dictate meal"
-          />
-          <button
-            type="button"
-            onClick={toggleListening}
-            disabled={isProcessingLLM || isSyncingLog}
-            className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors ${
-              isListening
-                ? 'animate-pulse text-cyan-400'
-                : 'text-zinc-500 hover:text-white'
-            }`}
-            aria-label={isListening ? 'Stop listening' : 'Start dictation'}
-            aria-pressed={isListening}
-          >
-            <Mic size={18} />
-          </button>
-        </div>
-        {isProcessingLLM && (
-          <p className="text-zinc-500 text-xs">Calculating recipe with GPT…</p>
-        )}
-      </div>
+          <div className="fixed bottom-0 left-1/2 w-full max-w-2xl -translate-x-1/2 bg-black border-t border-zinc-800 p-4 space-y-3">
+            {activeRecipePreview && (
+              <div className="border border-zinc-800 rounded-lg p-4 bg-zinc-950 max-h-72 overflow-y-auto">
+                <p className="text-[11px] uppercase tracking-wider text-zinc-600 mb-2">
+                  Preview · edit weights · confirm to log · Meal {activeMealSlot}
+                </p>
+                <h3 className="text-base font-medium text-white mb-3">
+                  {activeRecipePreview.recipeName}
+                </h3>
+
+                <div className="space-y-2 mb-4">
+                  {activeRecipePreview.ingredients.map((ing, index) => (
+                    <div
+                      key={`${ing.name}-${index}`}
+                      className="border border-zinc-800 rounded-lg px-3 py-2 bg-zinc-900"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <p className="text-sm text-white leading-snug min-w-0 truncate">
+                          {ing.name}
+                        </p>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="number"
+                            min={0.1}
+                            step="any"
+                            value={ing.weight}
+                            onChange={(e) =>
+                              updatePreviewIngredientWeight(
+                                index,
+                                Number(e.target.value),
+                              )
+                            }
+                            className="bg-zinc-800 border border-zinc-700 text-white text-xs px-2 py-1 rounded w-20 text-center focus:outline-none focus:border-zinc-500"
+                            aria-label={`Weight in grams for ${ing.name}`}
+                          />
+                          <span className="text-xs text-zinc-500">g</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-4 gap-2 text-xs">
+                        <div>
+                          <p className="text-zinc-600 mb-0.5">Cal</p>
+                          <p className="text-white tabular-nums">
+                            {ing.calories.toFixed(1)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-blue-400/70 mb-0.5">P</p>
+                          <p className="text-blue-400 tabular-nums">
+                            {ing.protein.toFixed(1)}g
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-green-400/70 mb-0.5">C</p>
+                          <p className="text-green-400 tabular-nums">
+                            {ing.carbs.toFixed(1)}g
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-yellow-400/70 mb-0.5">F</p>
+                          <p className="text-yellow-400 tabular-nums">
+                            {ing.fat.toFixed(1)}g
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="border border-zinc-700 rounded-lg p-3 mb-4 bg-black">
+                  <p className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
+                    Total Macros · {activeRecipePreview.totals.weight.toFixed(0)}g
+                  </p>
+                  <div className="grid grid-cols-4 gap-2 text-sm">
+                    <div>
+                      <p className="text-zinc-500 text-xs mb-0.5">Calories</p>
+                      <p className="text-white font-medium tabular-nums">
+                        {activeRecipePreview.totals.calories.toFixed(1)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-blue-400 text-xs mb-0.5">Protein</p>
+                      <p className="text-blue-400 font-medium tabular-nums">
+                        {activeRecipePreview.totals.protein.toFixed(1)}g
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-green-400 text-xs mb-0.5">Carbs</p>
+                      <p className="text-green-400 font-medium tabular-nums">
+                        {activeRecipePreview.totals.carbs.toFixed(1)}g
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-yellow-400 text-xs mb-0.5">Fat</p>
+                      <p className="text-yellow-400 font-medium tabular-nums">
+                        {activeRecipePreview.totals.fat.toFixed(1)}g
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={cancelCustomFoodPreview}
+                    disabled={isSyncingLog}
+                    className="flex-1 border border-zinc-700 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmCustomFood()}
+                    disabled={isSyncingLog}
+                    className="flex-1 bg-white text-black font-medium px-4 py-2 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                  >
+                    {isSyncingLog ? 'Logging…' : 'Confirm & Log'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="relative flex items-center gap-2">
+              <input
+                type="text"
+                value={rawInput}
+                onChange={(e) => setRawInput(e.target.value)}
+                onKeyDown={handleDropzoneKeyDown}
+                placeholder="Type or dictate meal (e.g., 100g salmon, 200g rice)..."
+                disabled={isProcessingLLM || isSyncingLog}
+                className="bg-zinc-900 text-white w-full rounded-lg px-4 py-3 pr-12 placeholder:text-zinc-600 border border-zinc-800 focus:outline-none focus:border-zinc-600 disabled:opacity-50"
+                aria-label="Type or dictate meal"
+              />
+              <button
+                type="button"
+                onClick={toggleListening}
+                disabled={isProcessingLLM || isSyncingLog}
+                className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors ${
+                  isListening
+                    ? 'animate-pulse text-cyan-400'
+                    : 'text-zinc-500 hover:text-white'
+                }`}
+                aria-label={isListening ? 'Stop listening' : 'Start dictation'}
+                aria-pressed={isListening}
+              >
+                <Mic size={18} />
+              </button>
+            </div>
+            {isProcessingLLM && (
+              <p className="text-zinc-500 text-xs">
+                Calculating recipe with GPT…
+              </p>
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }
