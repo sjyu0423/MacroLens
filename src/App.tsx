@@ -13,6 +13,34 @@ type FoodItem = {
   fat_100g?: number | null
 }
 
+const MEAL_SLOT_NAMES = [
+  'Meal 1',
+  'Meal 2',
+  'Meal 3',
+  'Meal 4',
+  'Meal 5',
+  'Meal 6',
+] as const
+
+type MealSlotName = (typeof MEAL_SLOT_NAMES)[number]
+
+function normalizeMealSlot(value: unknown): MealSlotName {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if ((MEAL_SLOT_NAMES as readonly string[]).includes(trimmed)) {
+      return trimmed as MealSlotName
+    }
+    const asNumber = Number(trimmed.replace(/meal\s*/i, ''))
+    if (asNumber >= 1 && asNumber <= 6) {
+      return MEAL_SLOT_NAMES[asNumber - 1]
+    }
+  }
+  if (typeof value === 'number' && value >= 1 && value <= 6) {
+    return MEAL_SLOT_NAMES[value - 1]
+  }
+  return 'Meal 1'
+}
+
 type LoggedItem = {
   id: string | number
   name: string
@@ -21,6 +49,7 @@ type LoggedItem = {
   protein: number
   carbs: number
   fat: number
+  meal_slot: MealSlotName
 }
 
 type CustomMealIngredient = {
@@ -89,6 +118,7 @@ type DailyLogRow = {
   protein: number | string
   carbs: number | string
   fat: number | string
+  meal_slot?: string | number | null
 }
 
 type SpeechRecognitionLike = {
@@ -125,7 +155,20 @@ function mapRowToLoggedItem(row: DailyLogRow): LoggedItem {
     protein: Number(row.protein),
     carbs: Number(row.carbs),
     fat: Number(row.fat),
+    meal_slot: normalizeMealSlot(row.meal_slot),
   }
+}
+
+function sumLoggedTotals(items: LoggedItem[]) {
+  return items.reduce(
+    (acc, item) => ({
+      calories: acc.calories + item.calories,
+      protein: acc.protein + item.protein,
+      carbs: acc.carbs + item.carbs,
+      fat: acc.fat + item.fat,
+    }),
+    { calories: 0, protein: 0, carbs: 0, fat: 0 },
+  )
 }
 
 const TARGETS_STORAGE_KEY = 'macrolens-macro-targets'
@@ -184,74 +227,6 @@ function loadTargets(): MacroTargets {
   } catch {
     return { ...DEFAULT_TARGETS }
   }
-}
-
-const SAVED_MEALS_STORAGE_KEY = 'macrolens-saved-meals'
-const MEAL_SLOT_LABELS = [
-  'Breakfast',
-  'Lunch',
-  'Snack',
-  'Dinner',
-  'Post-workout',
-  'Evening',
-] as const
-
-type MealSlot = 1 | 2 | 3 | 4 | 5 | 6
-
-type SavedMeal = {
-  slot: MealSlot
-  name: string
-  ingredients: CustomMealIngredient[]
-}
-
-function emptySavedMeals(): Record<MealSlot, SavedMeal | null> {
-  return { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null }
-}
-
-function loadSavedMeals(): Record<MealSlot, SavedMeal | null> {
-  try {
-    const raw = localStorage.getItem(SAVED_MEALS_STORAGE_KEY)
-    if (!raw) return emptySavedMeals()
-    const parsed = JSON.parse(raw) as Partial<Record<string, SavedMeal | null>>
-    const next = emptySavedMeals()
-    for (const slot of [1, 2, 3, 4, 5, 6] as MealSlot[]) {
-      const meal = parsed[String(slot)] ?? parsed[slot as unknown as string]
-      if (
-        meal &&
-        typeof meal === 'object' &&
-        Array.isArray(meal.ingredients) &&
-        meal.ingredients.length > 0
-      ) {
-        next[slot] = {
-          slot,
-          name:
-            String(meal.name ?? `Meal ${slot}`).trim() || `Meal ${slot}`,
-          ingredients: meal.ingredients.map((ing) => ({
-            name: String(ing.name ?? 'Ingredient').trim() || 'Ingredient',
-            weight: Number(ing.weight) || 0,
-            calories: Number(ing.calories) || 0,
-            protein: Number(ing.protein) || 0,
-            carbs: Number(ing.carbs) || 0,
-            fat: Number(ing.fat) || 0,
-            baseWeight: Number(ing.baseWeight) || Number(ing.weight) || 1,
-            baseCalories: Number(ing.baseCalories) || Number(ing.calories) || 0,
-            baseProtein: Number(ing.baseProtein) || Number(ing.protein) || 0,
-            baseCarbs: Number(ing.baseCarbs) || Number(ing.carbs) || 0,
-            baseFat: Number(ing.baseFat) || Number(ing.fat) || 0,
-          })),
-        }
-      }
-    }
-    return next
-  } catch {
-    return emptySavedMeals()
-  }
-}
-
-function defaultMealName(slot: MealSlot, recipeName?: string): string {
-  const label = MEAL_SLOT_LABELS[slot - 1]
-  if (recipeName?.trim()) return `Meal ${slot}: ${recipeName.trim()}`
-  return `Meal ${slot}: ${label}`
 }
 
 function MacroProgressRow({
@@ -338,10 +313,18 @@ function App() {
   const [targetsHydrated, setTargetsHydrated] = useState(false)
   const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
-  const [savedMeals, setSavedMeals] = useState<Record<MealSlot, SavedMeal | null>>(
-    () => emptySavedMeals(),
-  )
-  const [savedMealsHydrated, setSavedMealsHydrated] = useState(false)
+  const [selectedMealSlot, setSelectedMealSlot] =
+    useState<MealSlotName>('Meal 1')
+  const [expandedMeals, setExpandedMeals] = useState<
+    Record<MealSlotName, boolean>
+  >({
+    'Meal 1': true,
+    'Meal 2': false,
+    'Meal 3': false,
+    'Meal 4': false,
+    'Meal 5': false,
+    'Meal 6': false,
+  })
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -355,6 +338,16 @@ function App() {
     { calories: 0, protein: 0, carbs: 0, fat: 0 },
   )
 
+  const logsByMealSlot = MEAL_SLOT_NAMES.reduce(
+    (acc, slot) => {
+      acc[slot] = dailyLog.filter(
+        (entry) => normalizeMealSlot(entry.meal_slot) === slot,
+      )
+      return acc
+    },
+    {} as Record<MealSlotName, LoggedItem[]>,
+  )
+
   useEffect(() => {
     const saved = loadTargets()
     setTargetCalories(saved.targetCalories)
@@ -362,8 +355,6 @@ function App() {
     setTargetCarbs(saved.targetCarbs)
     setTargetFat(saved.targetFat)
     setTargetsHydrated(true)
-    setSavedMeals(loadSavedMeals())
-    setSavedMealsHydrated(true)
   }, [])
 
   useEffect(() => {
@@ -384,11 +375,6 @@ function App() {
     targetFat,
     targetsHydrated,
   ])
-
-  useEffect(() => {
-    if (!savedMealsHydrated) return
-    localStorage.setItem(SAVED_MEALS_STORAGE_KEY, JSON.stringify(savedMeals))
-  }, [savedMeals, savedMealsHydrated])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -723,6 +709,7 @@ function App() {
       protein: scaleMacroValue(item.protein_100g, weight),
       carbs: scaleMacroValue(item.carbs_100g, weight),
       fat: scaleMacroValue(item.fat_100g, weight),
+      meal_slot: selectedMealSlot,
       created_at: localNoonISO(selectedDate),
     }
 
@@ -764,45 +751,8 @@ function App() {
     })
   }
 
-  function savePreviewToSlot(slot: MealSlot) {
-    if (!activeRecipePreview || activeRecipePreview.ingredients.length === 0) {
-      setError('Nothing to save. Generate a recipe preview first.')
-      return
-    }
-
-    const meal: SavedMeal = {
-      slot,
-      name: defaultMealName(slot, activeRecipePreview.recipeName),
-      ingredients: activeRecipePreview.ingredients.map((ing) => ({
-        name: ing.name,
-        weight: ing.weight,
-        calories: ing.calories,
-        protein: ing.protein,
-        carbs: ing.carbs,
-        fat: ing.fat,
-        baseWeight: ing.weight > 0 ? ing.weight : 1,
-        baseCalories: ing.calories,
-        baseProtein: ing.protein,
-        baseCarbs: ing.carbs,
-        baseFat: ing.fat,
-      })),
-    }
-
-    setSavedMeals((prev) => ({ ...prev, [slot]: meal }))
-    setError('')
-  }
-
-  function loadSavedMealToPreview(slot: MealSlot) {
-    const meal = savedMeals[slot]
-    if (!meal) return
-
-    const ingredients = meal.ingredients.map((ing) => ({ ...ing }))
-    setActiveRecipePreview({
-      recipeName: meal.name,
-      ingredients,
-      totals: sumRecipeTotals(ingredients),
-    })
-    setError('')
+  function toggleMealExpanded(slot: MealSlotName) {
+    setExpandedMeals((prev) => ({ ...prev, [slot]: !prev[slot] }))
   }
 
   async function confirmCustomFood() {
@@ -823,6 +773,7 @@ function App() {
       protein: Number(totals.protein.toFixed(1)),
       carbs: Number(totals.carbs.toFixed(1)),
       fat: Number(totals.fat.toFixed(1)),
+      meal_slot: selectedMealSlot,
       created_at: localNoonISO(selectedDate),
     }
 
@@ -844,6 +795,7 @@ function App() {
 
     const loggedMeal = mapRowToLoggedItem(data as DailyLogRow)
     setDailyLog((prev) => [loggedMeal, ...prev])
+    setExpandedMeals((prev) => ({ ...prev, [selectedMealSlot]: true }))
     setActiveRecipePreview(null)
     setRawInput('')
   }
@@ -1158,43 +1110,91 @@ function App() {
           </div>
         </div>
 
-        {dailyLog.length > 0 && (
-          <div className="mt-3 space-y-2 max-h-40 overflow-y-auto">
-            <p className="text-[11px] uppercase tracking-wider text-zinc-600">
-              Today’s log
-            </p>
-            {dailyLog.map((entry) => (
+        <div className="mt-4 space-y-2">
+          {MEAL_SLOT_NAMES.map((slot) => {
+            const items = logsByMealSlot[slot]
+            const totals = sumLoggedTotals(items)
+            const expanded = expandedMeals[slot]
+            return (
               <div
-                key={entry.id}
-                className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
+                key={slot}
+                className="border border-zinc-800 rounded-lg bg-zinc-950 overflow-hidden"
               >
-                <div className="min-w-0">
-                  <p className="text-sm text-white truncate">{entry.name}</p>
-                  <p className="text-xs text-zinc-500">
-                    {entry.weight}g · {entry.calories.toFixed(1)} kcal ·{' '}
-                    <span className="text-blue-400">
-                      P {entry.protein.toFixed(1)}
-                    </span>{' '}
-                    <span className="text-green-400">
-                      C {entry.carbs.toFixed(1)}
-                    </span>{' '}
-                    <span className="text-yellow-400">
-                      F {entry.fat.toFixed(1)}
-                    </span>
-                  </p>
-                </div>
                 <button
                   type="button"
-                  onClick={() => void removeLoggedItem(entry.id)}
-                  disabled={isSyncingLog}
-                  className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors disabled:opacity-40"
+                  onClick={() => toggleMealExpanded(slot)}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-zinc-900/80 transition-colors"
+                  aria-expanded={expanded}
                 >
-                  Remove
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="text-zinc-500 text-xs w-3">
+                      {expanded ? '▾' : '▸'}
+                    </span>
+                    <span className="text-sm font-medium text-zinc-200">
+                      {slot}
+                    </span>
+                    <span className="text-[11px] text-zinc-600">
+                      {items.length} item{items.length === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[11px] text-zinc-500 tabular-nums">
+                    {totals.calories.toFixed(0)} kcal ·{' '}
+                    <span className="text-blue-400">
+                      P {totals.protein.toFixed(0)}
+                    </span>{' '}
+                    <span className="text-green-400">
+                      C {totals.carbs.toFixed(0)}
+                    </span>{' '}
+                    <span className="text-yellow-400">
+                      F {totals.fat.toFixed(0)}
+                    </span>
+                  </span>
                 </button>
+
+                {expanded && (
+                  <div className="border-t border-zinc-800 px-3 py-2 space-y-2">
+                    {items.length === 0 ? (
+                      <p className="text-xs text-zinc-600 py-1">No foods logged.</p>
+                    ) : (
+                      items.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm text-white truncate">
+                              {entry.name}
+                            </p>
+                            <p className="text-xs text-zinc-500">
+                              {entry.weight}g · {entry.calories.toFixed(1)} kcal ·{' '}
+                              <span className="text-blue-400">
+                                P {entry.protein.toFixed(1)}
+                              </span>{' '}
+                              <span className="text-green-400">
+                                C {entry.carbs.toFixed(1)}
+                              </span>{' '}
+                              <span className="text-yellow-400">
+                                F {entry.fat.toFixed(1)}
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void removeLoggedItem(entry.id)}
+                            disabled={isSyncingLog}
+                            className="shrink-0 text-xs text-zinc-500 hover:text-red-400 transition-colors disabled:opacity-40"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+            )
+          })}
+        </div>
       </section>
 
       <form onSubmit={handleSearchSubmit} className="mb-6">
@@ -1417,75 +1417,46 @@ function App() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={cancelCustomFoodPreview}
-                disabled={isSyncingLog}
-                className="flex-1 border border-zinc-700 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <label className="flex-1 relative">
-                <span className="sr-only">Save to slot</span>
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 text-xs text-zinc-500">
+                <span className="shrink-0">Log to:</span>
                 <select
-                  defaultValue=""
+                  value={selectedMealSlot}
+                  onChange={(e) =>
+                    setSelectedMealSlot(normalizeMealSlot(e.target.value))
+                  }
                   disabled={isSyncingLog}
-                  onChange={(e) => {
-                    const value = Number(e.target.value)
-                    if (value >= 1 && value <= 6) {
-                      savePreviewToSlot(value as MealSlot)
-                    }
-                    e.target.value = ''
-                  }}
-                  className="w-full appearance-none border border-zinc-700 bg-zinc-900 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50 focus:outline-none focus:border-zinc-500"
-                  aria-label="Save to meal slot"
+                  className="flex-1 appearance-none border border-zinc-700 bg-zinc-900 text-zinc-200 px-3 py-2 rounded-lg text-sm hover:border-zinc-500 transition-colors disabled:opacity-50 focus:outline-none focus:border-zinc-500"
+                  aria-label="Log to meal slot"
                 >
-                  <option value="" disabled>
-                    Save to Slot…
-                  </option>
-                  {([1, 2, 3, 4, 5, 6] as MealSlot[]).map((slot) => (
+                  {MEAL_SLOT_NAMES.map((slot) => (
                     <option key={slot} value={slot}>
-                      Meal {slot}
-                      {savedMeals[slot] ? ' (replace)' : ''}
+                      {slot}
                     </option>
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
-                onClick={() => void confirmCustomFood()}
-                disabled={isSyncingLog}
-                className="flex-1 bg-white text-black font-medium px-4 py-2 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
-              >
-                {isSyncingLog ? 'Logging…' : 'Confirm & Log'}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={cancelCustomFoodPreview}
+                  disabled={isSyncingLog}
+                  className="flex-1 border border-zinc-700 text-zinc-300 px-4 py-2 rounded-lg text-sm hover:border-zinc-500 hover:text-white transition-colors disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void confirmCustomFood()}
+                  disabled={isSyncingLog}
+                  className="flex-1 bg-white text-black font-medium px-4 py-2 rounded-lg text-sm hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                >
+                  {isSyncingLog ? 'Logging…' : 'Confirm & Log'}
+                </button>
+              </div>
             </div>
           </div>
         )}
-
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {([1, 2, 3, 4, 5, 6] as MealSlot[]).map((slot) => {
-            const meal = savedMeals[slot]
-            const filled = Boolean(meal)
-            return (
-              <button
-                key={slot}
-                type="button"
-                disabled={!filled || isProcessingLLM || isSyncingLog}
-                onClick={() => loadSavedMealToPreview(slot)}
-                title={meal?.name ?? `Meal ${slot} empty`}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                  filled
-                    ? 'border-zinc-600 bg-zinc-900 text-zinc-200 hover:border-zinc-400 hover:text-white'
-                    : 'border-zinc-800 bg-zinc-950 text-zinc-600 cursor-not-allowed'
-                }`}
-              >
-                Meal {slot}
-              </button>
-            )
-          })}
-        </div>
 
         <div className="relative flex items-center gap-2">
           <input
