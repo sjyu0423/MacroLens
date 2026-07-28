@@ -66,6 +66,20 @@ type CustomMealIngredient = {
   baseFat: number
 }
 
+/** Sanitized past-log item for the Copy Past Meal browser (no id/created_at/meal_slot). */
+type PastMealBrowseItem = {
+  name: string
+  weight: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+}
+
+function mealSlotNumber(value: unknown): number {
+  return MEAL_SLOT_NAMES.indexOf(normalizeMealSlot(value)) + 1
+}
+
 type CustomMealDraft = {
   recipeName: string
   ingredients: CustomMealIngredient[]
@@ -348,6 +362,9 @@ function App() {
   )
   const [isFetchingPastMeal, setIsFetchingPastMeal] = useState(false)
   const [copyPastError, setCopyPastError] = useState('')
+  const [pastDayMeals, setPastDayMeals] = useState<
+    Record<number, PastMealBrowseItem[]>
+  >({})
   const [expandedMeals, setExpandedMeals] = useState<
     Record<MealSlotName, boolean>
   >({
@@ -802,6 +819,7 @@ function App() {
     setError('')
     setCopyPastError('')
     setShowCopyPastMeal(false)
+    setPastDayMeals({})
     setCopyPastDate(shiftLocalDate(todayLocalDate(), -1))
     setActiveRecipePreview(null)
     setSearchResults([])
@@ -822,6 +840,7 @@ function App() {
     setError('')
     setCopyPastError('')
     setShowCopyPastMeal(false)
+    setPastDayMeals({})
   }
 
   async function fetchPastMealForReview() {
@@ -835,33 +854,63 @@ function App() {
     setIsFetchingPastMeal(true)
     setCopyPastError('')
     setError('')
+    setPastDayMeals({})
+    setActiveRecipePreview(null)
 
-    const { start, end } = localDayBounds(copyPastDate)
+    const pastDate = copyPastDate
+    const start = new Date(`${pastDate}T00:00:00`).toISOString()
+    const end = new Date(`${pastDate}T23:59:59.999`).toISOString()
     const { data, error: fetchError } = await supabase
       .from('daily_logs')
       .select('*')
-      .eq('meal_slot', activeMealSlotName)
       .gte('created_at', start)
-      .lt('created_at', end)
+      .lte('created_at', end)
       .order('created_at', { ascending: true })
 
     setIsFetchingPastMeal(false)
 
     if (fetchError) {
-      setCopyPastError(`Failed to fetch past meal: ${fetchError.message}`)
+      setCopyPastError(`Failed to fetch past meals: ${fetchError.message}`)
       return
     }
 
-    const rows = (data as DailyLogRow[] | null)?.map(mapRowToLoggedItem) ?? []
+    const rows = (data as DailyLogRow[] | null) ?? []
     if (rows.length === 0) {
-      setActiveRecipePreview(null)
-      setCopyPastError(
-        `No logs found for this meal on ${copyPastDate}`,
-      )
+      setCopyPastError(`No logs found for ${pastDate}`)
       return
     }
 
-    const ingredients: CustomMealIngredient[] = rows.map((entry) => ({
+    const grouped: Record<number, PastMealBrowseItem[]> = {}
+    for (const row of rows) {
+      const slotNum = mealSlotNumber(row.meal_slot)
+      if (slotNum < 1 || slotNum > 6) continue
+      // Strip id, created_at, and meal_slot — keep only food macros for preview/logging.
+      const cleaned: PastMealBrowseItem = {
+        name: row.name,
+        weight: Number(row.weight),
+        calories: Number(row.calories),
+        protein: Number(row.protein),
+        carbs: Number(row.carbs),
+        fat: Number(row.fat),
+      }
+      if (!grouped[slotNum]) grouped[slotNum] = []
+      grouped[slotNum].push(cleaned)
+    }
+
+    if (Object.keys(grouped).length === 0) {
+      setCopyPastError(`No logs found for ${pastDate}`)
+      return
+    }
+
+    setPastDayMeals(grouped)
+    setCopyPastError('')
+  }
+
+  function loadPastMealSlotToPreview(slotNumber: number) {
+    const items = pastDayMeals[slotNumber]
+    if (!items || items.length === 0) return
+
+    const ingredients: CustomMealIngredient[] = items.map((entry) => ({
       name: entry.name,
       weight: entry.weight,
       calories: entry.calories,
@@ -876,10 +925,11 @@ function App() {
     }))
 
     setActiveRecipePreview({
-      recipeName: `Copied Meal ${activeMealSlot} · ${copyPastDate}`,
+      recipeName: `Copied Meal ${slotNumber} · ${copyPastDate}`,
       ingredients,
       totals: sumRecipeTotals(ingredients),
     })
+    setPastDayMeals({})
     setCopyPastError('')
   }
 
@@ -1389,6 +1439,7 @@ function App() {
                 onClick={() => {
                   setShowCopyPastMeal(true)
                   setCopyPastError('')
+                  setPastDayMeals({})
                   setCopyPastDate(shiftLocalDate(todayLocalDate(), -1))
                 }}
                 className="w-full border border-zinc-800 bg-zinc-900/60 text-zinc-300 text-sm px-4 py-2.5 rounded-lg hover:border-zinc-600 hover:text-white transition-colors"
@@ -1399,13 +1450,14 @@ function App() {
               <div className="border border-zinc-800 rounded-lg bg-zinc-900/60 p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs text-zinc-400">
-                    Copy Meal {activeMealSlot} from a past day
+                    Browse meals from a past day
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setShowCopyPastMeal(false)
                       setCopyPastError('')
+                      setPastDayMeals({})
                     }}
                     className="text-xs text-zinc-500 hover:text-white transition-colors"
                   >
@@ -1417,7 +1469,11 @@ function App() {
                     type="date"
                     value={copyPastDate}
                     onChange={(e) => {
-                      if (e.target.value) setCopyPastDate(e.target.value)
+                      if (e.target.value) {
+                        setCopyPastDate(e.target.value)
+                        setPastDayMeals({})
+                        setCopyPastError('')
+                      }
                     }}
                     className="flex-1 bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-2 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
                     aria-label="Past meal date"
@@ -1435,6 +1491,57 @@ function App() {
                   <p className="text-xs text-zinc-500" role="status">
                     {copyPastError}
                   </p>
+                )}
+                {Object.keys(pastDayMeals).length > 0 && !activeRecipePreview && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[11px] uppercase tracking-wider text-zinc-600">
+                      Select a meal to copy
+                    </p>
+                    {[1, 2, 3, 4, 5, 6]
+                      .filter((slotNum) => (pastDayMeals[slotNum]?.length ?? 0) > 0)
+                      .map((slotNum) => {
+                        const items = pastDayMeals[slotNum]
+                        const totals = items.reduce(
+                          (acc, item) => ({
+                            calories: acc.calories + item.calories,
+                            protein: acc.protein + item.protein,
+                            carbs: acc.carbs + item.carbs,
+                            fat: acc.fat + item.fat,
+                          }),
+                          { calories: 0, protein: 0, carbs: 0, fat: 0 },
+                        )
+                        const preview = items.map((item) => item.name).join(', ')
+                        return (
+                          <button
+                            key={slotNum}
+                            type="button"
+                            onClick={() => loadPastMealSlotToPreview(slotNum)}
+                            className="w-full text-left border border-zinc-800 bg-zinc-950 rounded-lg px-3 py-2.5 hover:bg-zinc-800 transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="text-sm font-medium text-zinc-200">
+                                Meal {slotNum}
+                              </span>
+                              <span className="text-[11px] text-zinc-500 tabular-nums">
+                                {totals.calories.toFixed(0)} kcal ·{' '}
+                                <span className="text-blue-400">
+                                  P {totals.protein.toFixed(0)}
+                                </span>{' '}
+                                <span className="text-green-400">
+                                  C {totals.carbs.toFixed(0)}
+                                </span>{' '}
+                                <span className="text-yellow-400">
+                                  F {totals.fat.toFixed(0)}
+                                </span>
+                              </span>
+                            </div>
+                            <p className="text-xs text-zinc-500 truncate">
+                              {preview}
+                            </p>
+                          </button>
+                        )
+                      })}
+                  </div>
                 )}
               </div>
             )}
