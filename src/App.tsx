@@ -567,6 +567,8 @@ function App() {
   const [pastDayMeals, setPastDayMeals] = useState<
     Record<number, PastMealBrowseItem[]>
   >({})
+  const [recentMeals, setRecentMeals] = useState<LoggedItem[]>([])
+  const [isFetchingRecentMeals, setIsFetchingRecentMeals] = useState(false)
   const [expandedMeals, setExpandedMeals] = useState<
     Record<MealSlotName, boolean>
   >({
@@ -853,6 +855,57 @@ function App() {
       ),
     )
   }, [searchResults, parsedWeight])
+
+  useEffect(() => {
+    if (
+      currentView !== 'add_food' ||
+      !session ||
+      !isSupabaseConfigured ||
+      !supabase
+    ) {
+      return
+    }
+
+    let cancelled = false
+
+    async function fetchRecentMeals() {
+      setIsFetchingRecentMeals(true)
+      const { data, error: fetchError } = await supabase!
+        .from('daily_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50)
+
+      if (cancelled) return
+
+      if (fetchError) {
+        console.warn('Failed to fetch recent meals:', fetchError.message)
+        setRecentMeals([])
+        setIsFetchingRecentMeals(false)
+        return
+      }
+
+      const rows = (data as DailyLogRow[] | null)?.map(mapRowToLoggedItem) ?? []
+      const seen = new Set<string>()
+      const unique: LoggedItem[] = []
+      for (const row of rows) {
+        const key = row.name.trim().toLowerCase()
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        unique.push(row)
+        if (unique.length >= 12) break
+      }
+
+      setRecentMeals(unique)
+      setIsFetchingRecentMeals(false)
+    }
+
+    void fetchRecentMeals()
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentView, session])
 
   async function handleSignIn(e: FormEvent) {
     e.preventDefault()
@@ -1474,6 +1527,64 @@ function App() {
     })
     setPastDayMeals({})
     setCopyPastError('')
+  }
+
+  function loadRecentMealToPreview(meal: LoggedItem) {
+    let ingredients: CustomMealIngredient[]
+
+    if (meal.ingredients && meal.ingredients.length > 0) {
+      const totalWeight = meal.ingredients.reduce(
+        (sum, ing) => sum + ing.weight,
+        0,
+      )
+      const safeTotal = totalWeight > 0 ? totalWeight : 1
+      ingredients = meal.ingredients.map((ing) => {
+        const share = ing.weight / safeTotal
+        const calories = Number((meal.calories * share).toFixed(1))
+        const protein = Number((meal.protein * share).toFixed(1))
+        const carbs = Number((meal.carbs * share).toFixed(1))
+        const fat = Number((meal.fat * share).toFixed(1))
+        const weight = ing.weight > 0 ? ing.weight : 0.1
+        return {
+          name: ing.name,
+          weight,
+          calories,
+          protein,
+          carbs,
+          fat,
+          baseWeight: weight,
+          baseCalories: calories,
+          baseProtein: protein,
+          baseCarbs: carbs,
+          baseFat: fat,
+        }
+      })
+    } else {
+      const weight = meal.weight > 0 ? meal.weight : 0.1
+      ingredients = [
+        {
+          name: meal.name,
+          weight,
+          calories: meal.calories,
+          protein: meal.protein,
+          carbs: meal.carbs,
+          fat: meal.fat,
+          baseWeight: weight,
+          baseCalories: meal.calories,
+          baseProtein: meal.protein,
+          baseCarbs: meal.carbs,
+          baseFat: meal.fat,
+        },
+      ]
+    }
+
+    setActiveRecipePreview({
+      recipeName: meal.name,
+      ingredients,
+      totals: sumRecipeTotals(ingredients),
+    })
+    setError('')
+    setSearchResults([])
   }
 
   async function confirmCustomFood() {
@@ -2547,6 +2658,45 @@ function App() {
                       ? 'Analyzing meal photo with GPT…'
                       : 'Calculating recipe with GPT…'}
                 </p>
+              )}
+
+              {(recentMeals.length > 0 || isFetchingRecentMeals) && (
+                <div className="pt-1">
+                  <p className="text-xs text-zinc-500 uppercase tracking-widest mb-2">
+                    Recent History
+                  </p>
+                  {isFetchingRecentMeals && recentMeals.length === 0 ? (
+                    <p className="text-[11px] text-zinc-600">Loading recent meals…</p>
+                  ) : (
+                    <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+                      {recentMeals.map((meal) => (
+                        <button
+                          key={String(meal.id)}
+                          type="button"
+                          onClick={() => loadRecentMealToPreview(meal)}
+                          disabled={isProcessingLLM || isSyncingLog}
+                          className="shrink-0 max-w-[220px] text-left bg-zinc-900 border border-zinc-800 rounded-lg p-3 hover:border-zinc-600 hover:bg-zinc-800/80 transition-colors disabled:opacity-50"
+                        >
+                          <p className="text-sm text-zinc-200 truncate mb-1">
+                            {meal.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 tabular-nums">
+                            {meal.calories.toFixed(0)} kcal ·{' '}
+                            <span className="text-blue-400">
+                              P {meal.protein.toFixed(0)}
+                            </span>{' '}
+                            <span className="text-green-400">
+                              C {meal.carbs.toFixed(0)}
+                            </span>{' '}
+                            <span className="text-yellow-400">
+                              F {meal.fat.toFixed(0)}
+                            </span>
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
