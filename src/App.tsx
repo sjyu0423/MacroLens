@@ -843,7 +843,7 @@ function App() {
     setPastDayMeals({})
   }
 
-  async function fetchPastMealForReview() {
+  async function fetchPastMealForReview(pastDateOverride?: string) {
     if (!isSupabaseConfigured || !supabase) {
       setCopyPastError(
         'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
@@ -851,13 +851,14 @@ function App() {
       return
     }
 
+    const pastDate = pastDateOverride ?? copyPastDate
+
     setIsFetchingPastMeal(true)
     setCopyPastError('')
     setError('')
     setPastDayMeals({})
     setActiveRecipePreview(null)
 
-    const pastDate = copyPastDate
     const start = new Date(`${pastDate}T00:00:00`).toISOString()
     const end = new Date(`${pastDate}T23:59:59.999`).toISOString()
     const { data, error: fetchError } = await supabase
@@ -904,6 +905,12 @@ function App() {
 
     setPastDayMeals(grouped)
     setCopyPastError('')
+  }
+
+  function shiftCopyPastDate(days: number) {
+    const next = shiftLocalDate(copyPastDate, days)
+    setCopyPastDate(next)
+    void fetchPastMealForReview(next)
   }
 
   function loadPastMealSlotToPreview(slotNumber: number) {
@@ -1139,9 +1146,6 @@ function App() {
           <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
             <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
               <div className="flex items-center gap-2 min-w-0">
-                <h2 className="text-sm font-medium tracking-wide text-zinc-300 shrink-0">
-                  Daily Plate{isSyncingLog ? ' · syncing…' : ''}
-                </h2>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -1183,6 +1187,7 @@ function App() {
                   )}
                   <span className="text-xs text-zinc-500 ml-1 tabular-nums">
                     {getRelativeDateText(selectedDate)}
+                    {isSyncingLog ? ' · syncing…' : ''}
                   </span>
                 </div>
               </div>
@@ -1465,19 +1470,36 @@ function App() {
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => shiftCopyPastDate(-1)}
+                    disabled={isFetchingPastMeal || isSyncingLog}
+                    className="h-8 w-8 shrink-0 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors disabled:opacity-50"
+                    aria-label="Previous past day"
+                  >
+                    ‹
+                  </button>
                   <input
                     type="date"
                     value={copyPastDate}
                     onChange={(e) => {
                       if (e.target.value) {
                         setCopyPastDate(e.target.value)
-                        setPastDayMeals({})
-                        setCopyPastError('')
+                        void fetchPastMealForReview(e.target.value)
                       }
                     }}
                     className="flex-1 bg-zinc-950 border border-zinc-800 text-white text-xs px-2 py-2 rounded-md focus:outline-none focus:border-zinc-600 [color-scheme:dark]"
                     aria-label="Past meal date"
                   />
+                  <button
+                    type="button"
+                    onClick={() => shiftCopyPastDate(1)}
+                    disabled={isFetchingPastMeal || isSyncingLog}
+                    className="h-8 w-8 shrink-0 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white hover:border-zinc-600 transition-colors disabled:opacity-50"
+                    aria-label="Next past day"
+                  >
+                    ›
+                  </button>
                   <button
                     type="button"
                     onClick={() => void fetchPastMealForReview()}
