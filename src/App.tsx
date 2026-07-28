@@ -535,6 +535,9 @@ function App() {
   const [showEditTargets, setShowEditTargets] = useState(false)
   const [isSavingTargets, setIsSavingTargets] = useState(false)
   const [targetsError, setTargetsError] = useState('')
+  const [verseText, setVerseText] = useState('')
+  const [verseReference, setVerseReference] = useState('')
+  const [isFetchingVerse, setIsFetchingVerse] = useState(true)
   const [activeRecipePreview, setActiveRecipePreview] =
     useState<CustomMealDraft | null>(null)
   const [currentView, setCurrentView] = useState<'dashboard' | 'add_food'>(
@@ -627,6 +630,34 @@ function App() {
     const saved = loadTargetsFromStorage()
     setDailyTargets(saved)
     setTargetDraft(saved)
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    fetch('https://beta.ourmanna.com/api/v1/get?format=json&order=daily')
+      .then((res) => {
+        if (!res.ok) throw new Error(`Verse fetch failed (${res.status})`)
+        return res.json()
+      })
+      .then((payload) => {
+        if (cancelled) return
+        const details = payload?.data?.verse?.details
+        const text = String(details?.text ?? '').trim()
+        const reference = String(details?.reference ?? '').trim()
+        if (text) setVerseText(text)
+        if (reference) setVerseReference(reference)
+      })
+      .catch(() => {
+        // Silently fail — verse is decorative and should never break the app.
+      })
+      .finally(() => {
+        if (!cancelled) setIsFetchingVerse(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {
@@ -1634,9 +1665,14 @@ function App() {
       )}
 
       <header className="mb-6 flex items-center justify-between gap-4">
-        <p className="text-xs tracking-[0.2em] uppercase text-zinc-500">
-          MacroLens
-        </p>
+        <div className="flex items-center gap-2 min-w-0">
+          <p className="text-xs tracking-[0.2em] uppercase text-zinc-500">
+            MacroLens
+          </p>
+          <span className="text-[10px] tracking-widest text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full uppercase shrink-0">
+            Beta
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => void handleSignOut()}
@@ -1645,6 +1681,29 @@ function App() {
           Sign Out
         </button>
       </header>
+
+      {currentView === 'dashboard' && (
+        <div className="mb-6 max-w-md">
+          <p className="text-sm font-medium text-zinc-300">Jesus loves you.</p>
+          {isFetchingVerse ? (
+            <div className="mt-2 space-y-2" aria-hidden>
+              <div className="h-3 w-full rounded bg-zinc-800/80 animate-pulse" />
+              <div className="h-3 w-4/5 rounded bg-zinc-800/60 animate-pulse" />
+              <div className="h-3 w-24 rounded bg-zinc-800/40 animate-pulse" />
+            </div>
+          ) : verseText ? (
+            <p className="text-xs text-zinc-500 italic mt-1">
+              “{verseText}”
+              {verseReference ? (
+                <span className="not-italic text-zinc-600">
+                  {' '}
+                  — {verseReference}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      )}
 
       {!isSupabaseConfigured && (
         <div
