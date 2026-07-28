@@ -1783,34 +1783,6 @@ function App() {
   }
 
   return (
-    <>
-      {currentView === 'dashboard' && (
-        <div className="hidden xl:flex flex-col fixed left-8 top-32 max-w-xs p-6 bg-zinc-900/30 rounded-xl border border-zinc-800/50 z-20">
-          <p className="text-lg font-semibold text-zinc-200 mb-3">
-            Jesus loves you.
-          </p>
-          {isFetchingVerse ? (
-            <div className="space-y-2" aria-hidden>
-              <div className="h-3 w-full rounded bg-zinc-800/80 animate-pulse" />
-              <div className="h-3 w-5/6 rounded bg-zinc-800/60 animate-pulse" />
-              <div className="h-3 w-2/3 rounded bg-zinc-800/50 animate-pulse" />
-              <div className="h-3 w-20 rounded bg-zinc-800/40 animate-pulse mt-2" />
-            </div>
-          ) : (
-            <>
-              <p className="text-sm text-zinc-400 italic leading-relaxed">
-                “{verseText}”
-              </p>
-              {verseReference ? (
-                <p className="text-xs font-medium text-blue-400 mt-2">
-                  {verseReference}
-                </p>
-              ) : null}
-            </>
-          )}
-        </div>
-      )}
-
       <div
         className={`bg-black text-white h-screen overflow-y-auto p-8 max-w-2xl mx-auto ${
           currentView === 'add_food' ? 'pb-64' : 'pb-8'
@@ -1847,6 +1819,33 @@ function App() {
           Sign Out
         </button>
       </header>
+
+      {currentView === 'dashboard' && (
+        <div className="flex flex-col gap-2 p-5 mb-6 bg-zinc-900/40 border border-zinc-800/60 rounded-2xl w-full">
+          <p className="text-sm font-semibold text-zinc-200 tracking-wide">
+            Jesus loves you.
+          </p>
+          {isFetchingVerse ? (
+            <div className="space-y-2" aria-hidden>
+              <div className="h-3 w-full rounded bg-zinc-800/80 animate-pulse" />
+              <div className="h-3 w-5/6 rounded bg-zinc-800/60 animate-pulse" />
+              <div className="h-3 w-2/3 rounded bg-zinc-800/50 animate-pulse" />
+              <div className="h-3 w-20 rounded bg-zinc-800/40 animate-pulse mt-1" />
+            </div>
+          ) : (
+            <>
+              <p className="text-sm text-zinc-400 italic leading-relaxed">
+                “{verseText}”
+              </p>
+              {verseReference ? (
+                <p className="text-xs font-medium text-blue-400 mt-1">
+                  {verseReference}
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
+      )}
 
       {!isSupabaseConfigured && (
         <div
@@ -2703,7 +2702,6 @@ function App() {
         </>
       )}
     </div>
-    </>
   )
 }
 
