@@ -855,7 +855,7 @@ function App() {
     e.preventDefault()
     if (!supabase) {
       setAuthError(
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+        'Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local.',
       )
       return
     }
@@ -960,14 +960,13 @@ function App() {
     setError('')
 
     try {
-      const response = await fetch(
-        `https://calorieapiadmin.com/api/v1/search/foods?q=${encodeURIComponent(q)}`,
-        {
-          headers: {
-            'X-API-Key': import.meta.env.VITE_CALORIE_API_KEY,
-          },
+      const response = await fetch('/api/searchFoods', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
         },
-      )
+        body: JSON.stringify({ q }),
+      })
 
       if (!response.ok) {
         throw new Error(`Search failed (${response.status})`)
@@ -1236,7 +1235,7 @@ function App() {
   async function logFoodItem(item: FoodItem) {
     if (!isSupabaseConfigured || !supabase) {
       setError(
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+        'Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local.',
       )
       return
     }
@@ -1335,7 +1334,7 @@ function App() {
   async function fetchPastMealForReview(pastDateOverride?: string) {
     if (!isSupabaseConfigured || !supabase) {
       setCopyPastError(
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+        'Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local.',
       )
       return
     }
@@ -1455,7 +1454,7 @@ function App() {
 
     if (!isSupabaseConfigured || !supabase) {
       setError(
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+        'Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local.',
       )
       return
     }
@@ -1527,7 +1526,7 @@ function App() {
   async function removeLoggedItem(id: string | number) {
     if (!isSupabaseConfigured || !supabase) {
       setError(
-        'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+        'Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local.',
       )
       return
     }
@@ -1598,8 +1597,8 @@ function App() {
               role="status"
             >
               Missing Supabase config. Add{' '}
-              <code className="text-amber-100">VITE_SUPABASE_URL</code> and{' '}
-              <code className="text-amber-100">VITE_SUPABASE_ANON_KEY</code> to{' '}
+              <code className="text-amber-100">SUPABASE_URL</code> and{' '}
+              <code className="text-amber-100">SUPABASE_ANON_KEY</code> to{' '}
               <code className="text-amber-100">.env.local</code>, then restart
               the dev server.
             </div>
@@ -1717,8 +1716,8 @@ function App() {
           role="status"
         >
           Missing Supabase config. Add{' '}
-          <code className="text-amber-100">VITE_SUPABASE_URL</code> and{' '}
-          <code className="text-amber-100">VITE_SUPABASE_ANON_KEY</code> to{' '}
+          <code className="text-amber-100">SUPABASE_URL</code> and{' '}
+          <code className="text-amber-100">SUPABASE_ANON_KEY</code> to{' '}
           <code className="text-amber-100">.env.local</code>, then restart the
           dev server.
         </div>
